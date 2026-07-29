@@ -1,0 +1,23 @@
+# SMIC + grille apprentissage (notice 10103 / Code du travail)
+# Montant ajustable — source service-public F2918 / MAJ 2026
+
+smic:
+  mensuel_brut: 1867.02
+  annee_reference: 2026
+  note: "Si votre fiche utilise un autre SMIC, override dans le formulaire."
+
+# % du SMIC par âge et année d'EXÉCUTION du contrat (pas l'année de formation)
+legal:
+  # [année 1, année 2, année 3+]
+  - {age_min: 0, age_max: 17, pct: [27, 39, 55]}
+  - {age_min: 18, age_max: 20, pct: [43, 51, 67]}
+  - {age_min: 21, age_max: 25, pct: [53, 61, 78]}
+  - {age_min: 26, age_max: 99, pct: [100, 100, 100]}
+
+# Avenant HCR — si SMC plus favorable, cocher "grille HCR" dans l'UI
+# majoration_points: points ajoutés au % légal (0 = légal strict)
+hcr:
+  idcc: "1979"
+  avenant: "n°35 du 27/02/2025 (applicable 01/08/2025)"
+  majoration_points: 0
+  smc_mensuel: 1867.02

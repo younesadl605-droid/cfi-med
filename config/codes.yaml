@@ -1,0 +1,60 @@
+# Codes notice CERFA 10103*14 / notice 51649
+
+type_employeur:
+  prive:
+    "11": "Entreprise inscrite au RM / RE (Alsace-Moselle)"
+    "12": "Entreprise inscrite uniquement au RCS"
+    "13": "Entreprise MSA (agricole)"
+    "14": "Profession libérale"
+    "15": "Association"
+    "16": "Autre employeur privé"
+  public:
+    "21": "Service de l'État"
+    "22": "Commune"
+    "23": "Département"
+    "24": "Région"
+    "25": "Établissement public hospitalier"
+    "26": "Établissement public local d'enseignement"
+    "27": "Établissement public administratif de l'État"
+    "28": "Établissement public administratif local (EPCI…)"
+    "29": "Autre employeur public"
+
+# ⚠️ NE PAS confondre avec type d'employeur (11–16 / 21–29)
+# ni avec type de dérogation. Champ CERFA page 2 : Type de contrat ou d'avenant.
+type_contrat:
+  contrat_initial:
+    "11": "Premier contrat d'apprentissage de l'apprenti"
+  succession:
+    "21": "Nouveau contrat — même employeur (précédent terminé)"
+    "22": "Nouveau contrat — autre employeur (précédent terminé)"
+    "23": "Nouveau contrat — précédent rompu"
+  avenant:
+    "31": "Modification de la situation juridique de l'employeur"
+    "32": "Changement d'employeur (contrat saisonnier)"
+    "33": "Prolongation suite à échec à l'examen"
+    "34": "Prolongation suite à reconnaissance TH"
+    "35": "Modification du diplôme préparé"
+    "36": "Autres changements (maître, durée, CFA…)"
+    "37": "Modification du lieu d'exécution du contrat"
+
+type_derogation:
+  "": "Aucune"
+  "11": "Âge de l'apprenti inférieur à 16 ans"
+  "12": "Âge supérieur à 29 ans (cas spécifiques)"
+  "21": "Réduction de la durée du contrat / période d'apprentissage"
+  "22": "Allongement de la durée du contrat / période d'apprentissage"
+  "50": "Cumul de dérogations"
+  "60": "Autre dérogation"
+
+sexe:
+  M: "Masculin"
+  F: "Féminin"
+
+niveau_diplome:
+  "01": "Niveau 1 / sans diplôme"
+  "02": "Brevet des collèges / CAP / BEP (niv. 3)"
+  "03": "Baccalauréat (niv. 4)"
+  "04": "Bac+2 (BTS, DUT, DEUG…)"
+  "05": "Bac+3 / Licence"
+  "06": "Bac+5 / Master"
+  "07": "Doctorat"

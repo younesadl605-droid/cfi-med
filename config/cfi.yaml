@@ -1,0 +1,102 @@
+# Constantes CFI Méditerranée — NE JAMAIS MODIFIER (sauf mise à jour officielle)
+cfa:
+  nom: "CFI Méditerranée"
+  denomination_courte: "C.F.I Méditerranée"
+  uai: "0134574B"
+  siret: "43804828200026"
+  adresse_ligne: "57 Rue Dragon - 13006 Marseille"
+  adresse:
+    numero: "57"
+    voie: "Rue Dragon"
+    complement: ""
+    code_postal: "13006"
+    commune: "Marseille"
+  telephone: "04.91.59.88.26"
+  email: "c.f.i.med@wanadoo.fr"
+  nda: "93131026313"
+  region: "Bouches-du-Rhône"
+  gerant: "ADILE Hassan"
+  tribunal: "Commerce de Marseille"
+  cfa_entreprise: false
+
+defaults:
+  employeur_type: "12"          # RCS
+  employeur_specifique: "0"     # Aucun
+  regime_social: "2"            # URSSAF
+  type_contrat: "11"            # Premier contrat
+  nationalite: "1"              # Française
+  duree_hebdo_h: "35"
+  duree_hebdo_min: "00"
+  machines_dangereuses: false
+  idcc_hcr: "1979"
+  opco_hcr: "AKTO"
+  opco_adresse: "3 Rue de la Ville de l'Evêque, 75008 Paris"
+  fait_a: "Marseille"
+
+# Source : Fiche_RNCP_NPEC_Formations_Cuisine.docx — MAJ 29/07/2026
+# NPEC = valeur confirmée dossier CFI réel. Prorata depuis 01/07/2025 : (NPEC/365)×jours.
+formations:
+  tfp_commis_cuisine:
+    label: "TFP Commis de Cuisine"
+    intitule: "Titre à Finalité Professionnelle Commis de Cuisine"
+    rncp: "37859"
+    code_diplome: "56X22103"
+    code_type: "38"          # Autre diplôme/titre niveau CAP/BEP
+    niveau: "3"
+    npec_annuel: 8094
+    heures: 420
+    opco: "AKTO"
+    echeance_rncp: "19/07/2028"
+    actif: true
+
+  cap_cuisine:
+    label: "CAP Cuisine"
+    intitule: "CAP Cuisine"
+    rncp: "38430"
+    code_diplome: "50022146"
+    code_type: "33"          # CAP
+    niveau: "3"
+    npec_annuel: 5767
+    heures: 400
+    opco: "AKTO"
+    echeance_rncp: "31/08/2029"
+    actif: true
+
+  cap_patisserie:
+    label: "CAP Pâtisserie"
+    intitule: "CAP Pâtisserie"
+    rncp: "38765"
+    code_diplome: "50022141"  # ATTENTION : pas 50022136 (périmé)
+    code_type: "33"
+    niveau: "3"
+    npec_annuel: 6342         # NE PAS confondre avec CAP Cuisine (5767)
+    heures: 400
+    opco: "AKTO"
+    echeance_rncp: "31/08/2029"
+    actif: true
+
+  tfp_serveur:
+    label: "TFP Serveur en Restauration"
+    intitule: "Titre à Finalité Professionnelle Serveur en Restauration"
+    rncp: "37860"
+    code_diplome: "56X33401"
+    code_type: "38"
+    niveau: "3"
+    npec_annuel: 8094
+    heures: 420
+    opco: "AKTO"
+    echeance_rncp: "19/07/2028"
+    actif: true
+
+  bac_pro_cuisine:
+    label: "Bac Pro Cuisine"
+    intitule: "Baccalauréat Professionnel Cuisine"
+    rncp: "37910"
+    code_diplome: "40022106"
+    code_type: "41"          # Bac pro
+    niveau: "4"
+    npec_annuel: 8830
+    heures: 675
+    opco: "AKTO"
+    echeance_rncp: ""
+    actif: true
