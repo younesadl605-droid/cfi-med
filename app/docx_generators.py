@@ -37,7 +37,56 @@ def _money_fr(v: float) -> str:
 
 
 def _xml_escape(text: str) -> str:
-    return text.replace("&", "&").replace("<", "<").replace(">", ">")
+    """Escape text for Word XML text nodes."""
+    if text is None:
+        return ""
+    s = str(text)
+    s = s.replace("&", "&" + "amp;")
+    s = s.replace("<", "&" + "lt;")
+    s = s.replace(">", "&" + "gt;")
+    s = s.replace('"', "&" + "quot;")
+    return s
+
+
+def _sanitize_xml_entities(xml: str) -> str:
+    """Replace invalid HTML-like entities (e.g. uppercase &APOS;) that crash lxml."""
+    pairs = [
+        ("&" + "APOS;", "'"),
+        ("&" + "apos;", "'"),
+        ("&" + "NBSP;", " "),
+        ("&" + "nbsp;", " "),
+        ("&" + "RSQUO;", "’"),
+        ("&" + "rsquo;", "’"),
+        ("&" + "LSQUO;", "‘"),
+        ("&" + "lsquo;", "‘"),
+        ("&" + "RDQUO;", "”"),
+        ("&" + "rdquo;", "”"),
+        ("&" + "LDQUO;", "“"),
+        ("&" + "ldquo;", "“"),
+        ("&" + "MDASH;", "—"),
+        ("&" + "mdash;", "—"),
+        ("&" + "NDASH;", "–"),
+        ("&" + "ndash;", "–"),
+    ]
+    for bad, good in pairs:
+        if bad in xml:
+            xml = xml.replace(bad, good)
+
+    def _upper_ent(m: re.Match) -> str:
+        name = m.group(1)
+        mapping = {
+            "APOS": "'",
+            "NBSP": " ",
+            "AMP": "&" + "amp;",
+            "LT": "&" + "lt;",
+            "GT": "&" + "gt;",
+            "QUOT": "&" + "quot;",
+        }
+        return mapping.get(name, "'")
+
+    return re.sub(r"&([A-Z][A-Z0-9]+);", _upper_ent, xml)
+
+
 
 
 def _rewrite_paragraphs(
@@ -99,7 +148,12 @@ def _fill_npec_table(xml: str, rows: list[tuple[str, str, str, str]]) -> str:
 
     NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-    root = etree.fromstring(xml.encode("utf-8"))
+    xml = _sanitize_xml_entities(xml)
+    try:
+        root = etree.fromstring(xml.encode("utf-8"))
+    except etree.XMLSyntaxError:
+        parser = etree.XMLParser(recover=True, resolve_entities=False)
+        root = etree.fromstring(xml.encode("utf-8"), parser=parser)
     tables = root.findall(".//w:tbl", NS)
     if not tables:
         return xml
