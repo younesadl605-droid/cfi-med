@@ -9,6 +9,7 @@ Priorité :
 
 from __future__ import annotations
 
+import html
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -109,6 +110,9 @@ SKIP_VALUES = {
     "non renseigné à ce jour",
     "non confirmé à ce jour",
     "non confirme a ce jour",
+    "à déterminer",
+    "a determiner",
+    "sans objet",
     "-",
     "n/a",
     "nc",
@@ -119,7 +123,19 @@ def _is_skip(val: str) -> bool:
     v = (val or "").strip().lower()
     if not v:
         return True
-    return v in SKIP_VALUES or v.startswith("à compléter") or v.startswith("a completer")
+    if v in SKIP_VALUES:
+        return True
+    if v.startswith("à compléter") or v.startswith("a completer"):
+        return True
+    if v.startswith("à déterminer") or v.startswith("a determiner"):
+        return True
+    if v.startswith("\u26a0") or v.startswith("⚠") or v.startswith("⚠️"):
+        return True
+    if "champ entièrement vide" in v or "champ vide" in v:
+        return True
+    if v.startswith("champ texte"):
+        return True
+    return False
 
 
 def _parse_date_parts(j: str, m: str, a: str) -> date | None:
@@ -158,28 +174,22 @@ def _clean_nir(v: str) -> str:
 
 
 def _split_tel_mail(raw: str) -> tuple[str, str]:
-    """Sépare '06.11.30.31.68 — mail@x.com' ou 'tel / mail' en (tel, mail)."""
-    raw = (raw or "").strip()
+    """Sépare tel et mail (tiret, slash, point médian ·)."""
+    raw = html.unescape((raw or "").strip())
     if not raw:
         return "", ""
-    tel, mail = "", ""
-    # emails d'abord
     emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", raw)
-    if emails:
-        mail = emails[0].strip()
-        raw_wo = raw
-        for e in emails:
-            raw_wo = raw_wo.replace(e, " ")
-    else:
-        raw_wo = raw
-    # téléphones FR
-    phones = re.findall(r"(?:0[1-9](?:[\s.\-]?\d{2}){4})", raw_wo)
+    mail = emails[0].strip() if emails else ""
+    raw_wo = raw
+    for e in emails:
+        raw_wo = raw_wo.replace(e, " ")
+    phones = re.findall(r"(?:0[1-9](?:[\s.\-\u00b7]?\d{2}){4})", raw_wo)
+    tel = ""
     if phones:
-        tel = re.sub(r"[\s]", ".", phones[0].replace("-", "."))
-        tel = re.sub(r"\.+", ".", tel)
+        tel = re.sub(r"[\s\u00b7]", ".", phones[0].replace("-", "."))
+        tel = re.sub(r"\.+", ".", tel).strip(".")
     else:
-        # reste non vide sans @
-        rest = re.sub(r"[—–\-/|,;]+", " ", raw_wo).strip()
+        rest = re.sub(r"[—–\-/|,;\u00b7]+", " ", raw_wo).strip()
         rest = re.sub(r"\s+", " ", rest)
         if rest and "@" not in rest and re.search(r"\d", rest):
             tel = rest.replace(" ", ".")
@@ -243,78 +253,111 @@ def _split_nom_prenom(full: str) -> tuple[str, str]:
     return parts[-1].upper(), " ".join(parts[:-1])
 
 
+
+KNOWN_LABELS = {
+    "raison sociale", "type de structure", "siret",
+    "siret (établissement d'exécution)", "siret (etablissement d'execution)",
+    "adresse complète", "adresse complete", "adresse",
+    "code ape / naf", "code ape",
+    "type d'employeur (code cerfa)", "type d'employeur",
+    "employeur spécifique (code cerfa)", "employeur specifique (code cerfa)", "employeur spécifique",
+    "effectif", "effectif total salariés", "effectif total salaries",
+    "code idcc (convention collective)", "code idcc", "opco",
+    "nom + qualité du représentant", "nom + qualite du representant",
+    "responsable cité par le candidat", "responsable cite par le candidat",
+    "téléphone / email", "telephone / email", "téléphone", "telephone", "courriel", "email",
+    "nom + prénom", "nom + prenom",
+    "nom de naissance + premier prénom", "nom de naissance + premier prenom",
+    "date et lieu de naissance", "date de naissance", "lieu de naissance", "sexe",
+    "nationalité", "nationalite", "nationalité (code cerfa)", "nationalite (code cerfa)",
+    "régime social", "regime social", "régime social (code cerfa)", "regime social (code cerfa)",
+    "nir (13 chiffres)", "nir", "n° de sécurité sociale (nir)", "n° de securite sociale (nir)",
+    "situation avant le contrat", "situation avant ce contrat",
+    "handicap / rqth (oui/non)", "handicap / rqth",
+    "représentant légal (mineur)", "representant legal (mineur)", "représentant légal",
+    "emploi occupé", "emploi occupe",
+    "diplôme / niveau de qualification", "diplome / niveau de qualification",
+    "diplôme ou titre le plus élevé obtenu", "diplome ou titre le plus eleve obtenu",
+    "niveau de diplôme le plus élevé obtenu", "niveau de diplome le plus eleve obtenu",
+    "type de contrat", "type de contrat (code cerfa)",
+    "type de dérogation (code cerfa)", "type de derogation (code cerfa)",
+    "date de conclusion", "date de début d'exécution", "date de debut d'execution",
+    "date de début de formation pratique chez l'employeur",
+    "date de fin", "date de fin de contrat",
+    "durée du contrat (en mois)", "durée hebdomadaire de travail", "duree hebdomadaire de travail",
+    "durée hebdomadaire du travail", "lieu d'exécution", "lieu d'execution",
+    "intitulé exact du diplôme / titre", "intitule exact du diplome / titre",
+    "intitulé précis", "intitule precis",
+    "code diplôme / rncp", "code diplome / rncp", "code du diplôme", "code du diplome", "code rncp",
+    "diplôme ou titre visé (code cerfa)", "diplome ou titre vise (code cerfa)",
+    "organisme de formation", "dénomination du cfa responsable", "denomination du cfa responsable",
+    "uai", "n° uai du cfa", "nombre d'heures de formation",
+    "durée de la formation", "duree de la formation",
+    "dates de début et fin de formation", "dates de formation",
+    "npec (niveau de prise en charge)",
+    "dernier diplôme ou titre préparé", "dernier diplome ou titre prepare",
+    "dernière classe / année suivie", "derniere classe / annee suivie",
+    "intitulé précis du dernier diplôme ou titre préparé", "scolarité déclarée",
+}
+
+
+def _norm_label(lab: str) -> str:
+    lab = html.unescape((lab or "").strip().lower())
+    lab = lab.replace("\u00a0", " ")
+    lab = re.sub(r"\s+", " ", lab)
+    return lab
+
+
+def _is_known_label(lab: str) -> bool:
+    n = _norm_label(lab)
+    if n in KNOWN_LABELS:
+        return True
+    for k in KNOWN_LABELS:
+        if n.startswith(k) or k.startswith(n):
+            if abs(len(n) - len(k)) < 40:
+                return True
+    if len(n) < 70 and not re.search(r"\d{5}", n) and not re.search(r"@|€", n):
+        if n.endswith(":") or re.match(
+            r"^(nom|date|code|type|adresse|téléphone|telephone|courriel|email|siret|nir|opco|effectif|nationalit|régime|regime|intitulé|intitule|diplôme|diplome|formation|situation|lieu|durée|duree|dernier)",
+            n,
+        ):
+            return True
+    return False
+
+
 def _label_value_pairs(text: str) -> dict[str, str]:
-    """
-    Transforme un texte type fiche récap en dict label→valeur.
-    Format dominant : label sur une ligne, valeur sur la suivante.
-    """
-    lines = [ln.strip() for ln in text.replace("\u00a0", " ").splitlines()]
+    """Label→valeur : ligne suivante (DOCX CFI) ou même ligne (label: valeur)."""
+    text = html.unescape(text.replace("\u00a0", " "))
+    lines = [ln.strip() for ln in text.splitlines()]
     lines = [ln for ln in lines if ln]
     pairs: dict[str, str] = {}
     i = 0
     while i < len(lines):
         lab = lines[i]
-        # Section headers "1. Employeur"
         if re.match(r"^\d+\.\s+\S", lab):
             i += 1
             continue
-        # Label: value same line
         if ":" in lab and not re.match(r"^\d", lab):
             left, right = lab.split(":", 1)
-            if right.strip() and len(left) < 60:
-                pairs[left.strip().lower()] = right.strip()
+            if right.strip() and len(left) < 70 and _is_known_label(left):
+                pairs[_norm_label(left)] = right.strip()
                 i += 1
                 continue
-        # Next line is value
         if i + 1 < len(lines):
             nxt = lines[i + 1]
-            # ne pas prendre un autre label comme valeur
-            looks_like_label = (
-                re.match(r"^\d+\.\s", nxt)
-                or (
-                    len(nxt) < 55
-                    and nxt[0].isupper()
-                    and not re.search(r"\d{5}", nxt)
-                    and nxt.lower()
-                    in {
-                        "raison sociale",
-                        "siret",
-                        "adresse complète",
-                        "adresse",
-                        "code ape / naf",
-                        "effectif",
-                        "code idcc (convention collective)",
-                        "nom + qualité du représentant",
-                        "téléphone / email",
-                        "nom + prénom",
-                        "date et lieu de naissance",
-                        "nationalité",
-                        "nir (13 chiffres)",
-                        "situation avant le contrat",
-                        "handicap / rqth (oui/non)",
-                        "représentant légal (mineur)",
-                        "date de naissance",
-                        "emploi occupé",
-                        "diplôme / niveau de qualification",
-                        "type de contrat",
-                        "date de conclusion",
-                        "date de début d'exécution",
-                        "date de fin",
-                        "durée du contrat (en mois)",
-                        "lieu d'exécution",
-                        "durée hebdomadaire de travail",
-                        "intitulé exact du diplôme / titre",
-                        "code diplôme / rncp",
-                        "organisme de formation",
-                        "uai",
-                        "nombre d'heures de formation",
-                        "dates de début et fin de formation",
-                        "npec (niveau de prise en charge)",
-                    }
-                )
-            )
-            if not looks_like_label:
-                pairs[lab.lower()] = nxt
+            if _is_known_label(lab) and not re.match(r"^\d+\.\s", nxt) and not _is_known_label(nxt):
+                pairs[_norm_label(lab)] = nxt
+                i += 2
+                continue
+            if (
+                not re.match(r"^\d+\.\s", lab)
+                and len(lab) < 70
+                and not re.search(r"\d{5}|@", lab)
+                and not re.match(r"^\d+\.\s", nxt)
+                and not _is_known_label(nxt)
+                and (lab[0].isupper() or lab.lower().startswith(("n°", "code", "type", "date")))
+            ):
+                pairs[_norm_label(lab)] = nxt
                 i += 2
                 continue
         i += 1
@@ -406,206 +449,249 @@ def _is_cerfa_fillable(pdf_path: Path | str) -> bool:
 # ─── Fiche récapitulative CFI ─────────────────────────────────────────────
 
 
+
 def is_fiche_recap(text: str) -> bool:
     t = text.upper()
-    return "FICHE RÉCAPITULATIVE" in t or "FICHE RECAPITULATIVE" in t or (
-        "1. EMPLOYEUR" in t and "2. APPRENTI" in t and "4. CONTRAT" in t
+    return (
+        "FICHE RÉCAPITULATIVE" in t
+        or "FICHE RECAPITULATIVE" in t
+        or ("1. EMPLOYEUR" in t and "2. APPRENTI" in t)
+        or ("CONTRAT EN ALTERNANCE" in t and "EMPLOYEUR" in t and "APPRENTI" in t)
     )
 
 
 def extract_fiche_recap(text: str) -> dict[str, Any]:
-    """Parse dédié Fiche Récapitulative Contrat d'Apprentissage (format CFI)."""
+    """Parse dédié Fiche Récapitulative CFI (formats SOUALAH + HUSSAIN)."""
+    text = html.unescape(text.replace("\u00a0", " "))
     out: dict[str, Any] = {"_source": "fiche_recap"}
-    pairs = _label_value_pairs(text)
+    sections = _split_sections(text)
+    emp_pairs = _label_value_pairs(sections.get("employeur", text))
+    app_pairs = _label_value_pairs(sections.get("apprenti", ""))
+    mai_pairs = _label_value_pairs(sections.get("maitre", ""))
+    ctr_pairs = _label_value_pairs(sections.get("contrat", ""))
+    form_pairs = _label_value_pairs(sections.get("formation", ""))
+    par_pairs = _label_value_pairs(sections.get("parcours", ""))
 
     # ── Employeur ──
-    denom = _get(pairs, "raison sociale")
+    denom = _get(emp_pairs, "raison sociale")
     if denom:
+        denom = re.split(r"\s*[—–]\s*", denom, maxsplit=1)[0].strip()
         out["employeur_denomination"] = denom
-    siret = _get(pairs, "siret")
+    siret = _get(emp_pairs, "siret (établissement d'exécution)", "siret (etablissement d'execution)", "siret")
     if siret:
         out["employeur_siret"] = _clean_siret(siret)
-
-    addr = _get(pairs, "adresse complète", "adresse complete")
+    addr = _get(emp_pairs, "adresse complète", "adresse complete", "adresse")
     if addr:
-        a = _parse_address(addr)
-        if a.get("num"):
-            out["employeur_num_voie"] = a["num"]
-        if a.get("voie"):
-            out["employeur_voie"] = a["voie"]
-        if a.get("cp"):
-            out["employeur_cp"] = a["cp"]
-        if a.get("commune"):
-            out["employeur_commune"] = a["commune"]
-
-    ape = _get(pairs, "code ape / naf", "code ape", "code naf")
+        addr_clean = re.split(r"\s+[—–]\s+le\s+", addr, maxsplit=1, flags=re.I)[0].strip()
+        a = _parse_address(addr_clean)
+        for src_k, dst in [("num", "employeur_num_voie"), ("voie", "employeur_voie"), ("cp", "employeur_cp"), ("commune", "employeur_commune")]:
+            if a.get(src_k):
+                out[dst] = a[src_k]
+    ape = _get(emp_pairs, "code ape / naf", "code ape")
     if ape:
-        out["employeur_ape"] = re.sub(r"\s+", "", ape).upper()
-
-    eff = _get(pairs, "effectif")
+        m = re.search(r"([0-9]{2,4}[A-Z])", ape.upper().replace(" ", ""))
+        out["employeur_ape"] = m.group(1) if m else re.sub(r"\s+", "", ape).upper()[:5]
+    te = _get(emp_pairs, "type d'employeur (code cerfa)", "type d'employeur")
+    if te:
+        m = re.search(r"\b(\d{2})\b", te)
+        if m:
+            out["employeur_type"] = m.group(1)
+    es = _get(emp_pairs, "employeur spécifique (code cerfa)", "employeur specifique", "employeur spécifique")
+    if es:
+        m = re.search(r"\b(\d)\b", es)
+        if m:
+            out["employeur_specifique"] = m.group(1)
+    eff = _get(emp_pairs, "effectif total salariés", "effectif total salaries", "effectif")
     if eff:
         m = re.search(r"(\d+)", eff)
         if m:
             out["employeur_effectif"] = m.group(1)
-
-    idcc = _get(pairs, "code idcc")
+    idcc = _get(emp_pairs, "code idcc (convention collective)", "code idcc")
     if idcc:
         m = re.search(r"(\d{3,4})", idcc)
         if m:
             out["employeur_idcc"] = m.group(1)
-
-    rep = _get(pairs, "nom + qualité du représentant", "nom + qualite du representant")
-    if rep:
-        # "WILL Nicolas — Gérant"
+    opco = _get(emp_pairs, "opco")
+    if opco and not _is_skip(opco):
+        if re.search(r"commerce", opco, re.I):
+            out["opco"] = "OPCOMMERCE"
+        elif re.search(r"\bakto\b", opco, re.I):
+            out["opco"] = "AKTO"
+    rep = _get(emp_pairs, "nom + qualité du représentant", "nom + qualite", "responsable cité par le candidat", "responsable cite")
+    if rep and not _is_skip(rep):
         parts = re.split(r"\s*[—–\-]\s*", rep, maxsplit=1)
         out["employeur_representant"] = parts[0].strip()
         if len(parts) > 1:
-            out["employeur_qualite"] = parts[1].strip()
-            out["maitre_emploi"] = parts[1].strip()
-
-    telmail = _get(pairs, "téléphone / email", "telephone / email", "téléphone", "email", "courriel")
+            qual = re.split(r"[\u00b7•]|\.\s", parts[1], maxsplit=1)[0].strip()
+            if qual:
+                out["employeur_qualite"] = qual
+    telmail = _get(emp_pairs, "téléphone / email", "telephone / email")
     if telmail:
         t, m = _split_tel_mail(telmail)
         if t:
             out["employeur_tel"] = t
         if m:
             out["employeur_mail"] = m
-            out.setdefault("maitre_mail", m)
+    t_only = _get(emp_pairs, "téléphone", "telephone")
+    if t_only and not out.get("employeur_tel"):
+        t, _ = _split_tel_mail(t_only)
+        if t:
+            out["employeur_tel"] = t
+    m_only = _get(emp_pairs, "courriel", "email")
+    if m_only and not out.get("employeur_mail"):
+        _, m = _split_tel_mail(m_only)
+        if m:
+            out["employeur_mail"] = m
+        elif "@" in m_only:
+            out["employeur_mail"] = m_only.split()[0]
 
     # ── Apprenti ──
-    np = _get(pairs, "nom + prénom", "nom + prenom")
-    # Attention : la paire "nom + prénom" apparaît 2× (apprenti + maître).
-    # _label_value_pairs garde la dernière → on reparse par sections.
-    sections = _split_sections(text)
-
-    app_pairs = _label_value_pairs(sections.get("apprenti", ""))
-    emp_pairs = _label_value_pairs(sections.get("employeur", ""))
-    mai_pairs = _label_value_pairs(sections.get("maitre", ""))
-    ctr_pairs = _label_value_pairs(sections.get("contrat", ""))
-    form_pairs = _label_value_pairs(sections.get("formation", ""))
-    rem_pairs = _label_value_pairs(sections.get("remuneration", ""))
-
-    # Re-extract employeur from section (plus fiable)
-    if emp_pairs:
-        denom = _get(emp_pairs, "raison sociale") or denom
-        if denom:
-            out["employeur_denomination"] = denom
-        siret = _get(emp_pairs, "siret")
-        if siret:
-            out["employeur_siret"] = _clean_siret(siret)
-        addr = _get(emp_pairs, "adresse complète", "adresse complete")
-        if addr:
-            a = _parse_address(addr)
-            for src, dst in [("num", "employeur_num_voie"), ("voie", "employeur_voie"), ("cp", "employeur_cp"), ("commune", "employeur_commune")]:
-                if a.get(src):
-                    out[dst] = a[src]
-        ape = _get(emp_pairs, "code ape / naf", "code ape")
-        if ape:
-            out["employeur_ape"] = re.sub(r"\s+", "", ape).upper()
-        eff = _get(emp_pairs, "effectif")
-        if eff:
-            m = re.search(r"(\d+)", eff)
-            if m:
-                out["employeur_effectif"] = m.group(1)
-        idcc = _get(emp_pairs, "code idcc")
-        if idcc:
-            m = re.search(r"(\d{3,4})", idcc)
-            if m:
-                out["employeur_idcc"] = m.group(1)
-        rep = _get(emp_pairs, "nom + qualité du représentant", "nom + qualite")
-        if rep:
-            parts = re.split(r"\s*[—–\-]\s*", rep, maxsplit=1)
-            out["employeur_representant"] = parts[0].strip()
-            if len(parts) > 1:
-                out["employeur_qualite"] = parts[1].strip()
-        telmail = _get(emp_pairs, "téléphone / email", "telephone / email", "téléphone", "email", "courriel")
-        if telmail:
-            t, m = _split_tel_mail(telmail)
-            if t:
-                out["employeur_tel"] = t
-            if m:
-                out["employeur_mail"] = m
-                out.setdefault("maitre_mail", m)
-
-    # Apprenti section
-    np = _get(app_pairs, "nom + prénom", "nom + prenom")
+    np = (
+        _get(app_pairs, "nom de naissance + premier prénom", "nom de naissance + premier prenom")
+        or _get(app_pairs, "nom + prénom", "nom + prenom")
+    )
     if np:
         nom, prenom = _split_nom_prenom(np)
         out["apprenti_nom"] = nom
         out["apprenti_prenom"] = prenom
 
+    dn_s = _get(app_pairs, "date de naissance")
+    if dn_s:
+        d = _parse_date_str(dn_s)
+        if d:
+            out["apprenti_dn"] = d
     dln = _get(app_pairs, "date et lieu de naissance")
     if dln:
         d = _parse_date_str(dln)
         if d:
             out["apprenti_dn"] = d
-        # "05/08/2008 à Oran (Algérie)"
         m = re.search(r"à\s+(.+)$", dln, re.I)
         if m:
             lieu = m.group(1).strip()
             out["apprenti_commune_naissance"] = lieu
-            if re.search(r"alg[ée]rie|maroc|tunisie|étranger|etranger", lieu, re.I):
+            if re.search(r"alg[ée]rie|maroc|tunisie|pakistan|étranger|etranger|hors", lieu, re.I):
                 out["apprenti_dept_naissance"] = "99"
                 out["apprenti_nationalite"] = "3"
-            else:
-                # essayer département FR dans le texte
-                out.setdefault("apprenti_dept_naissance", "")
 
-    nat = _get(app_pairs, "nationalité", "nationalite")
+    lieu = _get(app_pairs, "lieu de naissance")
+    if lieu:
+        commune = re.split(r"\s*[—–]\s*", lieu)[0].strip()
+        out["apprenti_commune_naissance"] = commune
+        m = re.search(r"[Dd][ée]partement de naissance\s*:\s*(\d{2,3})", lieu)
+        if m:
+            out["apprenti_dept_naissance"] = m.group(1)
+        elif re.search(r"pakistan|alg[ée]rie|maroc|tunisie|étranger|hors\s*ue", lieu, re.I):
+            out["apprenti_dept_naissance"] = "99"
+
+    sexe = _get(app_pairs, "sexe")
+    if sexe:
+        s = sexe.strip().upper()[:1]
+        if s in ("M", "F"):
+            out["apprenti_sexe"] = s
+
+    nat = _get(app_pairs, "nationalité (code cerfa)", "nationalite (code cerfa)", "nationalité", "nationalite")
     if nat:
         nlow = nat.lower()
-        if "français" in nlow or "francaise" in nlow:
-            out["apprenti_nationalite"] = "1"
-        elif "ue" in nlow or "europé" in nlow:
-            out["apprenti_nationalite"] = "2"
-        elif "algér" in nlow or "etranger" in nlow or "étranger" in nlow:
+        # hors UE / étranger AVANT "ue" / "europé"
+        if re.search(r"hors\s*(ue|union)|[ée]tranger|pakistan|alg[ée]rie|maroc|tunisie|hors union", nlow):
             out["apprenti_nationalite"] = "3"
+        elif re.search(r"fran[cç]ais", nlow) or re.match(r"^\s*1\b", nlow):
+            out["apprenti_nationalite"] = "1"
+        elif re.search(r"\bue\b|union europ|europ[ée]enne", nlow) or re.match(r"^\s*2\b", nlow):
+            out["apprenti_nationalite"] = "2"
+        elif re.match(r"^\s*3\b", nlow):
+            out["apprenti_nationalite"] = "3"
+
+    reg = _get(app_pairs, "régime social (code cerfa)", "regime social (code cerfa)", "régime social", "regime social")
+    if reg:
+        out["apprenti_regime_social"] = "1" if re.search(r"\b1\b|msa", reg, re.I) else "2"
 
     app_addr = _get(app_pairs, "adresse")
     if app_addr:
-        a = _parse_address(app_addr)
-        for src, dst in [("num", "apprenti_num_voie"), ("voie", "apprenti_voie"), ("cp", "apprenti_cp"), ("commune", "apprenti_commune")]:
-            if a.get(src):
-                out[dst] = a[src]
+        a = _parse_address(html.unescape(app_addr))
+        for src_k, dst in [("num", "apprenti_num_voie"), ("voie", "apprenti_voie"), ("cp", "apprenti_cp"), ("commune", "apprenti_commune")]:
+            if a.get(src_k):
+                out[dst] = a[src_k]
 
-    nir = _get(app_pairs, "nir (13 chiffres)", "nir")
-    if nir:
-        out["apprenti_nir"] = _clean_nir(nir)
+    nir = _get(app_pairs, "n° de sécurité sociale (nir)", "n° de securite sociale (nir)", "nir (13 chiffres)", "nir")
+    if nir and not _is_skip(nir):
+        cleaned = _clean_nir(nir)
+        if len(cleaned) >= 13:
+            out["apprenti_nir"] = cleaned
 
-    telmail = _get(app_pairs, "téléphone / email", "telephone / email", "téléphone", "email", "courriel")
-    if telmail and not _is_skip(telmail):
+    telmail = _get(app_pairs, "téléphone / email", "telephone / email")
+    if telmail:
         t, m = _split_tel_mail(telmail)
         if t:
             out["apprenti_tel"] = t
         if m:
             out["apprenti_mail"] = m
+    t_only = _get(app_pairs, "téléphone", "telephone")
+    if t_only:
+        t, _ = _split_tel_mail(t_only)
+        if t:
+            out["apprenti_tel"] = t
+    m_only = _get(app_pairs, "courriel", "email")
+    if m_only:
+        emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", m_only)
+        if emails:
+            out["apprenti_mail"] = emails[0]
 
-    sit = _get(app_pairs, "situation avant le contrat")
-    if sit:
+    rqth = _get(app_pairs, "handicap / rqth", "handicap / rqth (oui/non)")
+    if rqth:
+        out["apprenti_rqth"] = bool(re.search(r"\boui\b", rqth, re.I))
+
+    sit = _get(app_pairs, "situation avant le contrat", "situation avant ce contrat") or _get(
+        par_pairs, "situation avant ce contrat", "situation avant le contrat"
+    )
+    if sit and not _is_skip(sit):
         if re.search(r"scolaire", sit, re.I):
             out["apprenti_situation_avant"] = "1"
-        out["apprenti_intitule_diplome"] = sit[:80] if "diplôme" in sit.lower() or "aucun" in sit.lower() else out.get("apprenti_intitule_diplome", "")
-        if re.search(r"aucun diplôme|3[eè]me|3eme", sit, re.I):
-            out["apprenti_dernier_diplome"] = "13"
-            out["apprenti_diplome_eleve"] = "13"
-            out["apprenti_derniere_classe"] = "40"
-            out["apprenti_intitule_diplome"] = "aucun diplome ni titre preparé"
+        elif re.search(r"demandeur|recherche d.un emploi|france travail", sit, re.I):
+            out["apprenti_situation_avant"] = "11"
+        elif re.search(r"inactif", sit, re.I):
+            out["apprenti_situation_avant"] = "12"
+        elif re.search(r"salari", sit, re.I):
+            out["apprenti_situation_avant"] = "10"
 
-    rep_leg = _get(app_pairs, "représentant légal (mineur)", "representant legal")
-    if rep_leg:
-        # "Mme TAYEB Mamar — 23 Bd Mirabeau, 13003 Marseille"
+    dip = _get(par_pairs, "dernier diplôme ou titre préparé", "dernier diplome") or _get(
+        app_pairs, "dernier diplôme ou titre préparé"
+    )
+    if dip:
+        m = re.search(r"[Cc]ode\s*(\d{2})\b", dip) or re.search(r"\b(\d{2})\b", dip)
+        if m:
+            out["apprenti_dernier_diplome"] = m.group(1)
+            out["apprenti_diplome_eleve"] = m.group(1)
+    if not out.get("apprenti_dernier_diplome"):
+        dip2 = _get(par_pairs, "diplôme ou titre le plus élevé obtenu", "diplome ou titre le plus eleve")
+        if dip2:
+            m = re.search(r"[Cc]ode\s*(\d{2})\b", dip2) or re.search(r"\b(\d{2})\b", dip2)
+            if m:
+                out["apprenti_dernier_diplome"] = m.group(1)
+                out["apprenti_diplome_eleve"] = m.group(1)
+
+    classe = _get(par_pairs, "dernière classe / année suivie", "derniere classe")
+    if classe:
+        m = re.search(r"[Cc]ode\s*(\d{2})\b", classe) or re.search(r"\b(\d{2})\b", classe)
+        if m:
+            out["apprenti_derniere_classe"] = m.group(1)
+
+    inti_dip = _get(par_pairs, "intitulé précis du dernier diplôme", "intitule precis du dernier")
+    if inti_dip and not _is_skip(inti_dip):
+        m = re.search(r"[«\"]([^»\"]+)[»\"]", inti_dip)
+        out["apprenti_intitule_diplome"] = m.group(1).strip() if m else inti_dip[:80]
+    elif out.get("apprenti_dernier_diplome") == "13":
+        out["apprenti_intitule_diplome"] = "Aucun diplôme ni titre préparé"
+
+    rep_leg = _get(app_pairs, "représentant légal (mineur)", "representant legal", "représentant légal")
+    if rep_leg and not _is_skip(rep_leg) and not re.search(r"sans objet|majeur", rep_leg, re.I):
         parts = re.split(r"\s*[—–\-]\s*", rep_leg, maxsplit=1)
         out["rep_nom"] = re.sub(r"^(M\.|Mme|Mr|Monsieur|Madame)\s+", "", parts[0], flags=re.I).strip()
         if len(parts) > 1:
             a = _parse_address(parts[1])
-            if a.get("num"):
-                out["rep_num_voie"] = a["num"]
-            if a.get("voie"):
-                out["rep_voie"] = a["voie"]
-            if a.get("cp"):
-                out["rep_cp"] = a["cp"]
-            if a.get("commune"):
-                out["rep_commune"] = a["commune"]
+            for src_k, dst in [("num", "rep_num_voie"), ("voie", "rep_voie"), ("cp", "rep_cp"), ("commune", "rep_commune")]:
+                if a.get(src_k):
+                    out[dst] = a[src_k]
 
     # ── Maître ──
     mnp = _get(mai_pairs, "nom + prénom", "nom + prenom")
@@ -618,35 +704,56 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
         d = _parse_date_str(mdn)
         if d:
             out["maitre_dn"] = d
-    emp = _get(mai_pairs, "emploi occupé", "emploi occupe")
-    if emp:
-        out["maitre_emploi"] = emp
-    dip = _get(mai_pairs, "diplôme / niveau de qualification", "diplome / niveau")
-    if dip:
-        out["maitre_diplome"] = dip.split("/")[0].strip()
+    memp = _get(mai_pairs, "emploi occupé", "emploi occupe")
+    if memp and not _is_skip(memp):
+        out["maitre_emploi"] = memp
+    mdip = _get(mai_pairs, "diplôme ou titre le plus élevé obtenu", "diplôme / niveau", "diplome / niveau")
+    if mdip and not _is_skip(mdip):
+        out["maitre_diplome"] = mdip.split("/")[0].strip()
+    mniv = _get(mai_pairs, "niveau de diplôme le plus élevé obtenu", "niveau de diplome")
+    if mniv and not _is_skip(mniv):
+        m = re.search(r"\b(\d{2})\b", mniv)
+        out["maitre_niveau_diplome"] = m.group(1) if m else mniv[:5]
+    mmail = _get(mai_pairs, "courriel", "email", "téléphone / email")
+    if mmail and not _is_skip(mmail):
+        t, m = _split_tel_mail(mmail)
+        if m:
+            out["maitre_mail"] = m
+        elif "@" in mmail:
+            emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", mmail)
+            if emails:
+                out["maitre_mail"] = emails[0]
+    if not out.get("maitre_mail") and out.get("employeur_mail"):
+        out["maitre_mail"] = out["employeur_mail"]
 
     # ── Contrat ──
-    tc = _get(ctr_pairs, "type de contrat")
+    tc = _get(ctr_pairs, "type de contrat (code cerfa)", "type de contrat")
     if tc:
         m = re.search(r"\b(\d{2})\b", tc)
         if m:
             out["contrat_type"] = m.group(1)
+    der = _get(ctr_pairs, "type de dérogation (code cerfa)", "type de derogation", "dérogation")
+    if der and not _is_skip(der) and not re.search(r"aucune", der, re.I):
+        m = re.search(r"\b(\d{2})\b", der)
+        if m:
+            out["contrat_derogation"] = m.group(1)
     for label, key in [
         ("date de conclusion", "d_concl"),
         ("date de début d'exécution", "d_debut"),
         ("date de debut d'execution", "d_debut"),
-        ("date de début", "d_debut"),
+        ("date de début de formation pratique chez l'employeur", "d_pratique"),
+        ("date de fin de contrat", "d_fin"),
         ("date de fin", "d_fin"),
     ]:
         v = _get(ctr_pairs, label)
-        if v:
+        if v and not _is_skip(v):
             d = _parse_date_str(v)
             if d:
                 out[key] = d
     if out.get("d_debut"):
         out.setdefault("d_pratique", out["d_debut"])
 
-    duree = _get(ctr_pairs, "durée hebdomadaire de travail", "duree hebdomadaire")
+    duree = _get(ctr_pairs, "durée hebdomadaire du travail", "durée hebdomadaire de travail", "duree hebdomadaire")
     if duree:
         m = re.search(r"(\d{1,2})\s*h\s*(\d{0,2})", duree, re.I)
         if m:
@@ -654,27 +761,36 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             out["contrat_duree_min"] = (m.group(2) or "00").zfill(2)
 
     # ── Formation ──
-    inti = _get(form_pairs, "intitulé exact du diplôme / titre", "intitule exact")
-    if inti:
-        out["diplome_intitule"] = inti
+    code_type = _get(form_pairs, "diplôme ou titre visé (code cerfa)", "diplome ou titre vise")
+    if code_type:
+        m = re.search(r"\b(\d{2})\b", code_type)
+        if m:
+            out["diplome_code_type"] = m.group(1)
+    inti = (
+        _get(form_pairs, "intitulé précis", "intitule precis")
+        or _get(form_pairs, "intitulé exact du diplôme / titre", "intitule exact")
+    )
+    if inti and not _is_skip(inti):
+        out["diplome_intitule"] = re.split(r"\s*[—–]\s*", inti)[0].strip()
         if "tfp" in inti.lower() or "commis" in inti.lower():
-            out["diplome_code_type"] = "38"
-            out["diplome_code"] = out.get("diplome_code") or "56X22103"
-
-    rncp = _get(form_pairs, "code diplôme / rncp", "code diplome / rncp")
+            out.setdefault("diplome_code_type", "38")
+            out.setdefault("diplome_code", "56X22103")
+    code_dip = _get(form_pairs, "code du diplôme", "code du diplome", "code diplôme")
+    if code_dip:
+        m = re.search(r"([0-9A-Z]{5,10})", code_dip.upper().replace(" ", ""))
+        if m:
+            out["diplome_code"] = m.group(1)
+    rncp = _get(form_pairs, "code rncp", "code diplôme / rncp", "code diplome / rncp")
     if rncp:
         m = re.search(r"(\d{4,6})", rncp)
         if m:
             out["diplome_rncp"] = m.group(1)
-
-    heures = _get(form_pairs, "nombre d'heures de formation")
+    heures = _get(form_pairs, "durée de la formation", "duree de la formation", "nombre d'heures de formation")
     if heures:
         m = re.search(r"(\d{3,4})", heures)
         if m:
             out["formation_heures"] = m.group(1)
-
-    # Dates formation si renseignées
-    df = _get(form_pairs, "dates de début et fin de formation", "dates de debut et fin")
+    df = _get(form_pairs, "dates de début et fin de formation", "dates de formation")
     if df and not _is_skip(df):
         dates = re.findall(r"\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}", df)
         if len(dates) >= 1:
@@ -686,7 +802,6 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             if d1:
                 out["d_exam"] = d1
 
-    # Si formation non renseignée : aligner sur dates contrat (mieux que "aujourd'hui")
     if "d_cfa" not in out and out.get("d_debut"):
         out["d_cfa"] = out["d_debut"]
     if "d_exam" not in out and out.get("d_fin"):
@@ -696,6 +811,19 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
     out.setdefault("employeur_specifique", "0")
     out.setdefault("apprenti_regime_social", "2")
     out.setdefault("contrat_type", "11")
+    out.setdefault("apprenti_sexe", "M")
+
+    for prefix in ("employeur", "apprenti", "maitre", "rep"):
+        for k in (f"{prefix}_tel", f"{prefix}_mail", f"{prefix}_voie", f"{prefix}_commune"):
+            if k in out and isinstance(out[k], str):
+                out[k] = html.unescape(out[k])
+        tk, mk = f"{prefix}_tel", f"{prefix}_mail"
+        if out.get(tk) and "@" in str(out[tk]):
+            t, m = _split_tel_mail(str(out[tk]))
+            if t:
+                out[tk] = t
+            if m and not out.get(mk):
+                out[mk] = m
 
     return {k: v for k, v in out.items() if v not in (None, "")}
 
@@ -707,10 +835,15 @@ def _split_sections(text: str) -> dict[str, str]:
     markers = [
         (r"1\.\s*Employeur", "employeur"),
         (r"2\.\s*Apprenti", "apprenti"),
+        (r"3\.\s*Parcours", "parcours"),
         (r"3\.\s*Ma[iî]tre", "maitre"),
+        (r"4\.\s*Ma[iî]tre", "maitre"),
         (r"4\.\s*Contrat", "contrat"),
+        (r"5\.\s*Contrat", "contrat"),
         (r"5\.\s*Formation", "formation"),
+        (r"6\.\s*Formation", "formation"),
         (r"6\.\s*R[ée]mun[ée]ration", "remuneration"),
+        (r"7\.\s*R[ée]mun[ée]ration", "remuneration"),
     ]
     positions: list[tuple[int, str]] = []
     for pat, name in markers:
@@ -740,7 +873,7 @@ def extract_docx_text(docx_path: Path | str) -> str:
 
     with zipfile.ZipFile(docx_path) as z:
         xml = z.read("word/document.xml").decode("utf-8", errors="ignore")
-    texts = re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml)
+    texts = [html.unescape(t) for t in re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml)]
     return "\n".join(texts)
 
 
