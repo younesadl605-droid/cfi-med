@@ -993,6 +993,9 @@ def merge_extractions(parts: list[dict[str, Any]]) -> dict[str, Any]:
 def to_form_demo(data: dict[str, Any]) -> dict[str, Any]:
     skip = {"_source", "_filename", "_fields_lus", "_text_preview", "_kind", "_error", "_warnings", "_sources"}
     demo = {k: v for k, v in data.items() if k not in skip and v not in (None, "")}
+    for k, v in list(demo.items()):
+        if isinstance(v, str):
+            demo[k] = html.unescape(v)
     if demo.get("apprenti_nir"):
         demo["apprenti_nir"] = _clean_nir(str(demo["apprenti_nir"]))
     # Sépare tél/mail collés dans un seul champ
