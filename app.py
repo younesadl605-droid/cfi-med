@@ -16,7 +16,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from app.config_loader import GENERATED_DIR, cfi_config, smic_config
+from app.config_loader import GENERATED_DIR, cfi_config, smic_config, codes_config
 from app.docx_generators import generate_convention, generate_mandat
 from app.extract import extract_file, merge_extractions, summarize_extraction, to_form_demo
 from app.fill_cerfa import data_from_dates, generate_cerfa
