@@ -1,5 +1,5 @@
-# SMIC + grille apprentissage (notice 10103 / Code du travail)
-# Montant ajustable — source service-public F2918 / MAJ 2026
+# SMIC + grilles apprentissage (notice 10103 / Code du travail + avenant HCR n°35)
+# Source service-public / AKTO — MAJ 2026
 
 smic:
   mensuel_brut: 1867.02
@@ -14,10 +14,18 @@ legal:
   - {age_min: 21, age_max: 25, pct: [53, 61, 78]}
   - {age_min: 26, age_max: 99, pct: [100, 100, 100]}
 
-# Avenant HCR — si SMC plus favorable, cocher "grille HCR" dans l'UI
-# majoration_points: points ajoutés au % légal (0 = légal strict)
+# Avenant HCR n°35 du 27/02/2025 — applicable depuis 01/08/2025 (IDCC 1979)
+# Grille plus favorable que le Code du travail : appliquée auto si IDCC = 1979
+# % du max(SMIC, SMC) — apprentis classés niveau I (éch. 1/2/3 selon année)
 hcr:
   idcc: "1979"
   avenant: "n°35 du 27/02/2025 (applicable 01/08/2025)"
-  majoration_points: 0
+  # [année 1, année 2, année 3+]
+  grille:
+    - {age_min: 0, age_max: 17, pct: [35, 45, 59]}
+    - {age_min: 18, age_max: 20, pct: [45, 55, 71]}
+    - {age_min: 21, age_max: 25, pct: [55, 70, 82]}
+    - {age_min: 26, age_max: 99, pct: [100, 100, 100]}
+  # SMC mensuel (35h) — si > SMIC, base = SMC ; sinon SMIC
   smc_mensuel: 1867.02
+  note: "Toujours retenir le plus favorable entre grille légale et HCR (déjà le cas car HCR > légal)."

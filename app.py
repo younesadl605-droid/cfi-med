@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import re
+
 import base64
 import shutil
 import sys
@@ -18,7 +20,7 @@ from app.config_loader import GENERATED_DIR, cfi_config, smic_config
 from app.docx_generators import generate_convention, generate_mandat
 from app.extract import extract_file, merge_extractions, summarize_extraction, to_form_demo
 from app.fill_cerfa import data_from_dates, generate_cerfa
-from app.remuneration import calculer_remuneration
+from app.remuneration import calculer_remuneration, is_idcc_hcr
 
 st.set_page_config(
     page_title="CFI Méditerranée — Documents apprentissage",
@@ -30,6 +32,7 @@ st.set_page_config(
 CFI = cfi_config()
 SMIC = smic_config()
 FORMS = {k: v for k, v in CFI.get("formations", {}).items() if v.get("actif", True)}
+CODES = codes_config()
 DEFAULT_FORM_KEY = "tfp_commis_cuisine" if "tfp_commis_cuisine" in FORMS else next(iter(FORMS), "")
 
 
@@ -48,6 +51,24 @@ def formation_options() -> list[tuple[str, str]]:
         npec = f.get("npec_annuel") or 0
         out.append((k, f"{f.get('label', k)} · RNCP {f.get('rncp', '')} · {npec:,} €".replace(",", " ")))
     return out
+
+
+def _code_options(section: str) -> list[str]:
+    d = CODES.get(section) or {}
+    return list(d.keys())
+
+
+def _code_label(section: str, code: str) -> str:
+    d = CODES.get(section) or {}
+    return d.get(code, code or "—")
+
+
+def _sel_index(options: list[str], value, default: int = 0) -> int:
+    v = str(value if value is not None else "")
+    if v in options:
+        return options.index(v)
+    return default
+
 
 # Dossier visible dans l'explorateur Grok (racine du projet)
 OUTPUTS_DIR = ROOT / "outputs"
@@ -181,7 +202,30 @@ WIDGET_KEYS = {
 
 def apply_demo_to_form(demo: dict) -> None:
     """Injecte les données extraites et force un remount des widgets (form_gen)."""
-    st.session_state["demo"] = dict(demo)
+    demo = dict(demo)
+    # Normalise NIR (13 chiffres) et tél/mail collés
+    if demo.get("apprenti_nir"):
+        demo["apprenti_nir"] = re.sub(r"\D", "", str(demo["apprenti_nir"]))[:13]
+    for prefix in ("employeur", "apprenti"):
+        tk, mk = f"{prefix}_tel", f"{prefix}_mail"
+        raw_t = str(demo.get(tk) or "")
+        raw_m = str(demo.get(mk) or "")
+        if raw_t and "@" in raw_t:
+            # tél contient aussi le mail
+            mails = re.findall(r"[\w.+%-]+@[\w.-]+\.[A-Za-z]{2,}", raw_t)
+            phones = re.findall(r"0[1-9](?:[\s.\-]?\d{2}){4}", raw_t)
+            if phones:
+                demo[tk] = re.sub(r"[\s]", ".", phones[0].replace("-", "."))
+            if mails and not raw_m:
+                demo[mk] = mails[0]
+        if raw_m and re.search(r"0[1-9]", raw_m) and "@" in raw_m:
+            mails = re.findall(r"[\w.+%-]+@[\w.-]+\.[A-Za-z]{2,}", raw_m)
+            phones = re.findall(r"0[1-9](?:[\s.\-]?\d{2}){4}", raw_m)
+            if mails:
+                demo[mk] = mails[0]
+            if phones and not demo.get(tk):
+                demo[tk] = re.sub(r"[\s]", ".", phones[0].replace("-", "."))
+    st.session_state["demo"] = demo
     st.session_state["form_gen"] = int(st.session_state.get("form_gen") or 0) + 1
     # Nettoie d'anciennes clés widget (avec ou sans suffixe _N)
     for k in list(st.session_state.keys()):
@@ -460,17 +504,21 @@ def main():
         with c1:
             emp_denom = st.text_input("Dénomination *", value=str(dget("employeur_denomination", "")), key=fg("emp_denom"))
             emp_siret = st.text_input("SIRET (14 chiffres) *", value=str(dget("employeur_siret", "")), max_chars=17, key=fg("emp_siret"))
+            _te = _code_options("type_employeur")
             emp_type = st.selectbox(
                 "Type d'employeur",
-                ["11", "12", "13", "14", "15", "16"],
-                index=["11", "12", "13", "14", "15", "16"].index(str(dget("employeur_type", "12"))),
-                help="12 = RCS. Attention : ce n'est PAS le type de contrat (11).",
+                _te,
+                index=_sel_index(_te, dget("employeur_type", "12"), _te.index("12") if "12" in _te else 0),
+                format_func=lambda x: _code_label("type_employeur", x),
+                help="Notice AKTO — ne pas confondre avec le type de contrat (11 = 1er contrat).",
                 key=fg("emp_type"),
             )
+            _es = _code_options("employeur_specifique")
             emp_spec = st.selectbox(
                 "Employeur spécifique",
-                ["0", "1", "2", "3", "4"],
-                index=int(str(dget("employeur_specifique", "0") or "0")),
+                _es,
+                index=_sel_index(_es, dget("employeur_specifique", "0")),
+                format_func=lambda x: _code_label("employeur_specifique", x),
                 key=fg("emp_spec"),
             )
             emp_rep = st.text_input("Représentant légal (mandat)", value=str(dget("employeur_representant", "")), key=fg("emp_rep"))
@@ -483,10 +531,33 @@ def main():
         with c3:
             emp_ape = st.text_input("Code APE", value=str(dget("employeur_ape", "5610C")), key=fg("emp_ape"))
             emp_effectif = st.text_input("Effectif total", value=str(dget("employeur_effectif", "")), key=fg("emp_effectif"))
-            emp_idcc = st.text_input("IDCC", value=str(dget("employeur_idcc", "1979")), key=fg("emp_idcc"))
-            emp_tel = st.text_input("Téléphone employeur", value=str(dget("employeur_tel", "")), key=fg("emp_tel"))
-            emp_mail = st.text_input("Courriel employeur", value=str(dget("employeur_mail", "")), key=fg("emp_mail"))
-            use_hcr = st.checkbox("Comparer grille HCR si plus favorable", value=False, key=fg("use_hcr"))
+            emp_idcc = st.text_input(
+                "IDCC",
+                value=str(dget("employeur_idcc", "1979")),
+                help="1979 = HCR → grille avenant n°35 appliquée automatiquement",
+                key=fg("emp_idcc"),
+            )
+            emp_tel = st.text_input(
+                "Téléphone employeur",
+                value=str(dget("employeur_tel", "")),
+                help="Uniquement le numéro (pas l'email)",
+                key=fg("emp_tel"),
+            )
+            emp_mail = st.text_input(
+                "Courriel employeur",
+                value=str(dget("employeur_mail", "")),
+                help="Uniquement l'email (pas le téléphone)",
+                key=fg("emp_mail"),
+            )
+            _idcc_is_hcr = is_idcc_hcr(emp_idcc)
+            use_hcr = st.checkbox(
+                "Grille HCR avenant n°35 (majoration)",
+                value=_idcc_is_hcr or bool(dget("use_hcr", False)),
+                help="Activé auto si IDCC 1979. Pourcentages plus favorables que le Code du travail.",
+                key=fg("use_hcr"),
+            )
+            if _idcc_is_hcr:
+                st.caption("IDCC 1979 détecté → rémunération HCR (35/45/59 · 45/55/71 · 55/70/82 · 100%).")
 
     # ── 2 Apprenti ──────────────────────────────────────────────────────
     with tabs[2]:
@@ -494,7 +565,13 @@ def main():
         with a1:
             app_nom = st.text_input("Nom de naissance *", value=str(dget("apprenti_nom", "")), key=fg("app_nom"))
             app_prenom = st.text_input("Prénom *", value=str(dget("apprenti_prenom", "")), key=fg("app_prenom"))
-            app_nir = st.text_input("NIR 13 chiffres *", value=str(dget("apprenti_nir", "")), max_chars=13, key=fg("app_nir"))
+            app_nir = st.text_input(
+                "NIR 13 chiffres *",
+                value=str(dget("apprenti_nir", "")),
+                max_chars=20,
+                help="13 chiffres sans la clé (espaces acceptés). Ex : 1 08 08 99 393 758",
+                key=fg("app_nir"),
+            )
             app_dn = st.date_input(
                 "Date de naissance *",
                 value=dget("apprenti_dn", date(2008, 1, 1)),
@@ -512,17 +589,20 @@ def main():
         with a2:
             app_dept = st.text_input("Dépt. naissance (99 si étranger)", value=str(dget("apprenti_dept_naissance", "")), key=fg("app_dept"))
             app_ville_n = st.text_input("Commune naissance", value=str(dget("apprenti_commune_naissance", "")), key=fg("app_ville_n"))
+            _nat = _code_options("nationalite")
             app_nat = st.selectbox(
                 "Nationalité",
-                ["1", "2", "3"],
-                index=["1", "2", "3"].index(str(dget("apprenti_nationalite", "1"))),
-                format_func=lambda x: {"1": "1 — Française", "2": "2 — UE", "3": "3 — Hors UE"}[x],
+                _nat,
+                index=_sel_index(_nat, dget("apprenti_nationalite", "1")),
+                format_func=lambda x: _code_label("nationalite", x),
                 key=fg("app_nat"),
             )
+            _reg = _code_options("regime_social")
             app_regime = st.selectbox(
                 "Régime social",
-                ["2", "1"],
-                format_func=lambda x: {"2": "2 — URSSAF", "1": "1 — MSA"}[x],
+                _reg,
+                index=_sel_index(_reg, dget("apprenti_regime_social", "2"), _reg.index("2") if "2" in _reg else 0),
+                format_func=lambda x: _code_label("regime_social", x),
                 key=fg("app_regime"),
             )
             app_rqth = st.checkbox("RQTH", value=False, key=fg("app_rqth"))
@@ -531,31 +611,37 @@ def main():
             app_voie = st.text_input("Voie apprenti", value=str(dget("apprenti_voie", "")), key=fg("app_voie"))
             app_cp = st.text_input("CP apprenti", value=str(dget("apprenti_cp", "")), key=fg("app_cp"))
             app_ville = st.text_input("Commune apprenti", value=str(dget("apprenti_commune", "")), key=fg("app_ville"))
-            app_tel = st.text_input("Tél. apprenti", value=str(dget("apprenti_tel", "")), key=fg("app_tel"))
-            app_mail = st.text_input("Mail apprenti", value=str(dget("apprenti_mail", "")), key=fg("app_mail"))
+            app_tel = st.text_input("Tél. apprenti", value=str(dget("apprenti_tel", "")), help="Numéro seul", key=fg("app_tel"))
+            app_mail = st.text_input("Mail apprenti", value=str(dget("apprenti_mail", "")), help="Email seul", key=fg("app_mail"))
 
         st.markdown("**Parcours / diplômes**")
         b1, b2, b3 = st.columns(3)
         with b1:
-            app_sit = st.selectbox("Situation avant contrat", ["1", "11", "10", "4"], index=0, key=fg("app_sit"))
+            _sit = _code_options("situation_avant_contrat")
+            app_sit = st.selectbox(
+                "Situation avant contrat",
+                _sit,
+                index=_sel_index(_sit, dget("apprenti_situation_avant", "1")),
+                format_func=lambda x: _code_label("situation_avant_contrat", x),
+                key=fg("app_sit"),
+            )
+            _dip = _code_options("diplome_plus_eleve")
             app_dip = st.selectbox(
                 "Dernier diplôme / plus élevé",
-                ["13", "25", "33", "34", "41", "42", "43", "54"],
-                index=0,
-                format_func=lambda x: {
-                    "13": "13 — Aucun",
-                    "25": "25 — DNB",
-                    "33": "33 — CAP",
-                    "34": "34 — BEP",
-                    "41": "41 — Bac pro",
-                    "42": "42 — Bac gén.",
-                    "43": "43 — Bac techno",
-                    "54": "54 — BTS",
-                }.get(x, x),
+                _dip,
+                index=_sel_index(_dip, dget("apprenti_dernier_diplome", "13")),
+                format_func=lambda x: _code_label("diplome_plus_eleve", x),
                 key=fg("app_dip"),
             )
         with b2:
-            app_classe = st.text_input("Dernière classe (code)", value=str(dget("apprenti_derniere_classe", "")), key=fg("app_classe"))
+            _cl = [""] + _code_options("derniere_classe")
+            app_classe = st.selectbox(
+                "Dernière classe (code)",
+                _cl,
+                index=_sel_index(_cl, dget("apprenti_derniere_classe", "") or ""),
+                format_func=lambda x: _code_label("derniere_classe", x) if x else "— Non renseigné",
+                key=fg("app_classe"),
+            )
             app_intitule_dip = st.text_input("Intitulé précis diplôme", value=str(dget("apprenti_intitule_diplome", "")), key=fg("app_intitule_dip"))
         with b3:
             st.markdown("**Représentant légal** (si mineur)")
@@ -582,35 +668,33 @@ def main():
         with m2:
             mai_emploi = st.text_input("Emploi *", value=str(dget("maitre_emploi", "Gérant")), key=fg("mai_emploi"))
             mai_diplome = st.text_input("Diplôme maître *", value=str(dget("maitre_diplome", "")), key=fg("mai_diplome"))
-            mai_niveau = st.text_input("Niveau diplôme maître", value=str(dget("maitre_niveau_diplome", "")), key=fg("mai_niveau"))
+            _mn = [""] + _code_options("niveau_diplome_maitre")
+            mai_niveau = st.selectbox(
+                "Niveau diplôme maître",
+                _mn,
+                index=_sel_index(_mn, dget("maitre_niveau_diplome", "") or ""),
+                format_func=lambda x: _code_label("niveau_diplome_maitre", x) if x else "—",
+                key=fg("mai_niveau"),
+            )
 
     # ── 4 Contrat & Rémunération ────────────────────────────────────────
     with tabs[4]:
         c1, c2, c3 = st.columns(3)
         with c1:
+            _tc = _code_options("type_contrat")
             type_contrat = st.selectbox(
                 "Type de contrat *",
-                ["11", "21", "22", "23", "31", "32", "33", "34", "35", "36", "37"],
-                index=0,
-                format_func=lambda x: {
-                    "11": "11 — Premier contrat (initial)",
-                    "21": "21 — Succession même employeur",
-                    "22": "22 — Succession autre employeur",
-                    "23": "23 — Précédent rompu",
-                    "31": "31 — Modif. situation juridique",
-                    "32": "32 — Employeur saisonnier",
-                    "33": "33 — Prolongation échec",
-                    "34": "34 — Prolongation RQTH",
-                    "35": "35 — Modif. diplôme",
-                    "36": "36 — Autres",
-                    "37": "37 — Lieu d'exécution",
-                }.get(x, x),
+                _tc,
+                index=_sel_index(_tc, dget("contrat_type", "11")),
+                format_func=lambda x: _code_label("type_contrat", x),
                 key=fg("type_contrat"),
             )
+            _dg = _code_options("type_derogation")
             derog = st.selectbox(
                 "Dérogation",
-                ["", "11", "12", "21", "22", "50", "60"],
-                format_func=lambda x: x or "Aucune",
+                _dg,
+                index=_sel_index(_dg, dget("contrat_derogation", "")),
+                format_func=lambda x: _code_label("type_derogation", x),
                 key=fg("derog"),
             )
             annee_depart = st.selectbox(
@@ -644,18 +728,20 @@ def main():
 
         grille = None
         if d_fin >= d_debut:
+            # HCR auto si IDCC 1979 (use_hcr ou idcc)
             grille = calculer_remuneration(
                 date_naissance=app_dn,
                 date_debut=d_debut,
                 date_fin=d_fin,
-                use_hcr=use_hcr,
+                use_hcr=use_hcr or is_idcc_hcr(emp_idcc),
+                idcc=emp_idcc,
                 annee_depart=annee_depart,
                 smic_override=smic_val,
             )
             m1, m2, m3 = st.columns(3)
             m1.metric("Salaire brut à l'embauche", f"{grille.salaire_embauche:.2f} €")
             m2.metric("1ʳᵉ période", f"{grille.periodes[0].pourcentage} % {grille.periodes[0].base}")
-            m3.metric("Type contrat CERFA", type_contrat)
+            m3.metric("Grille", "HCR 1979" if grille.grille == "hcr" else "Légal")
             st.dataframe(
                 [
                     {
@@ -727,9 +813,12 @@ def main():
                 value=str(dget("diplome_code", fdef.get("code_diplome", ""))),
                 key=fg("dip_code"),
             )
-            dip_type = st.text_input(
-                "Code type (CERFA)",
-                value=str(dget("diplome_code_type", fdef.get("code_type", "38"))),
+            _ct = _code_options("code_type_diplome")
+            dip_type = st.selectbox(
+                "Code type diplôme (CERFA)",
+                _ct,
+                index=_sel_index(_ct, dget("diplome_code_type", fdef.get("code_type", "38"))),
+                format_func=lambda x: _code_label("code_type_diplome", x),
                 key=fg("dip_type"),
             )
         with f2:
@@ -775,8 +864,8 @@ def main():
             errors.append("SIRET 14 chiffres")
         if not app_nom or not app_prenom:
             errors.append("Apprenti")
-        if len(app_nir.replace(" ", "")) != 13:
-            errors.append("NIR 13 chiffres")
+        if len(re.sub(r"\D", "", app_nir or "")) != 13:
+            errors.append("NIR 13 chiffres (sans clé)")
         if not mai_nom:
             errors.append("Maître")
         if not dip_intitule:
@@ -839,7 +928,7 @@ def main():
                 "employeur_representant": emp_rep,
                 "apprenti_nom": app_nom.upper(),
                 "apprenti_prenom": app_prenom,
-                "apprenti_nir": app_nir.replace(" ", ""),
+                "apprenti_nir": re.sub(r"\D", "", app_nir)[:13],
                 "apprenti_sexe": app_sexe,
                 "apprenti_dn": app_dn,
                 "apprenti_dept_naissance": app_dept,

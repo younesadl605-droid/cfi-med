@@ -148,8 +148,42 @@ def _clean_siret(v: str) -> str:
 
 
 def _clean_nir(v: str) -> str:
+    """NIR = 13 chiffres (sans clé). Accepte 15 chiffres (avec clé) ou espacés."""
     digits = re.sub(r"\D", "", v or "")
-    return digits[:13] if len(digits) >= 13 else digits
+    if len(digits) >= 15:
+        return digits[:13]  # retire la clé à 2 chiffres
+    if len(digits) >= 13:
+        return digits[:13]
+    return digits
+
+
+def _split_tel_mail(raw: str) -> tuple[str, str]:
+    """Sépare '06.11.30.31.68 — mail@x.com' ou 'tel / mail' en (tel, mail)."""
+    raw = (raw or "").strip()
+    if not raw:
+        return "", ""
+    tel, mail = "", ""
+    # emails d'abord
+    emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", raw)
+    if emails:
+        mail = emails[0].strip()
+        raw_wo = raw
+        for e in emails:
+            raw_wo = raw_wo.replace(e, " ")
+    else:
+        raw_wo = raw
+    # téléphones FR
+    phones = re.findall(r"(?:0[1-9](?:[\s.\-]?\d{2}){4})", raw_wo)
+    if phones:
+        tel = re.sub(r"[\s]", ".", phones[0].replace("-", "."))
+        tel = re.sub(r"\.+", ".", tel)
+    else:
+        # reste non vide sans @
+        rest = re.sub(r"[—–\-/|,;]+", " ", raw_wo).strip()
+        rest = re.sub(r"\s+", " ", rest)
+        if rest and "@" not in rest and re.search(r"\d", rest):
+            tel = rest.replace(" ", ".")
+    return tel, mail
 
 
 def _parse_address(addr: str) -> dict[str, str]:
@@ -429,17 +463,14 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             out["employeur_qualite"] = parts[1].strip()
             out["maitre_emploi"] = parts[1].strip()
 
-    telmail = _get(pairs, "téléphone / email", "telephone / email")
+    telmail = _get(pairs, "téléphone / email", "telephone / email", "téléphone", "email", "courriel")
     if telmail:
-        # "06.11.30.31.68 — aperodu13@gmail.com"
-        tm = re.split(r"\s*[—–\-]\s*", telmail)
-        for part in tm:
-            part = part.strip()
-            if "@" in part:
-                out["employeur_mail"] = part
-                out["maitre_mail"] = part
-            elif re.search(r"0\d", part):
-                out["employeur_tel"] = re.sub(r"[\s]", ".", part)
+        t, m = _split_tel_mail(telmail)
+        if t:
+            out["employeur_tel"] = t
+        if m:
+            out["employeur_mail"] = m
+            out.setdefault("maitre_mail", m)
 
     # ── Apprenti ──
     np = _get(pairs, "nom + prénom", "nom + prenom")
@@ -487,15 +518,14 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             out["employeur_representant"] = parts[0].strip()
             if len(parts) > 1:
                 out["employeur_qualite"] = parts[1].strip()
-        telmail = _get(emp_pairs, "téléphone / email", "telephone / email")
+        telmail = _get(emp_pairs, "téléphone / email", "telephone / email", "téléphone", "email", "courriel")
         if telmail:
-            for part in re.split(r"\s*[—–\-]\s*", telmail):
-                part = part.strip()
-                if "@" in part:
-                    out["employeur_mail"] = part
-                    out["maitre_mail"] = part
-                elif re.search(r"0\d", part):
-                    out["employeur_tel"] = part.replace(" ", ".")
+            t, m = _split_tel_mail(telmail)
+            if t:
+                out["employeur_tel"] = t
+            if m:
+                out["employeur_mail"] = m
+                out.setdefault("maitre_mail", m)
 
     # Apprenti section
     np = _get(app_pairs, "nom + prénom", "nom + prenom")
@@ -542,14 +572,13 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
     if nir:
         out["apprenti_nir"] = _clean_nir(nir)
 
-    telmail = _get(app_pairs, "téléphone / email", "telephone / email")
+    telmail = _get(app_pairs, "téléphone / email", "telephone / email", "téléphone", "email", "courriel")
     if telmail and not _is_skip(telmail):
-        for part in re.split(r"\s*[—–\-]\s*", telmail):
-            part = part.strip()
-            if "@" in part:
-                out["apprenti_mail"] = part
-            elif re.search(r"0\d", part):
-                out["apprenti_tel"] = part.replace(" ", ".")
+        t, m = _split_tel_mail(telmail)
+        if t:
+            out["apprenti_tel"] = t
+        if m:
+            out["apprenti_mail"] = m
 
     sit = _get(app_pairs, "situation avant le contrat")
     if sit:
@@ -726,19 +755,26 @@ def extract_from_free_text(text: str, hint: str = "") -> dict[str, Any]:
     if m:
         out["employeur_siret"] = _clean_siret(m.group(1))
 
-    m = re.search(r"\b([12]\d{12})\b", re.sub(r"\s", "", joined))
+    # NIR : compact ou espacé (1 08 08 99 393 758)
+    compact = re.sub(r"\s", "", joined)
+    m = re.search(r"(?:NIR|n°\s*séc|securite sociale|sécurité sociale)[^0-9]{0,20}([12]\d{12,14})", compact, re.I)
     if not m:
-        m = re.search(r"\b([12](?:\s?\d){12})\b", joined)
+        m = re.search(r"\b([12]\d{12})(?:\d{2})?\b", compact)
+    if not m:
+        m = re.search(r"\b([12](?:[\s.]?\d){12,14})\b", joined)
     if m:
         out["apprenti_nir"] = _clean_nir(m.group(1))
 
     emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", joined)
+    phones = re.findall(r"(?:0[1-9](?:[\s.\-]?\d{2}){4})", joined)
     if emails:
         out["employeur_mail"] = emails[0]
-
-    phones = re.findall(r"(?:0[1-9](?:[\s.\-]?\d{2}){4})", joined)
+        if len(emails) > 1:
+            out.setdefault("apprenti_mail", emails[1])
     if phones:
-        out["employeur_tel"] = re.sub(r"[\s.\-]", ".", phones[0])
+        out["employeur_tel"] = re.sub(r"[\s]", ".", phones[0].replace("-", "."))
+        if len(phones) > 1:
+            out.setdefault("apprenti_tel", re.sub(r"[\s]", ".", phones[1].replace("-", ".")))
 
     m = re.search(r"IDCC\s*[:\s]*(\d{3,4})", joined, re.I)
     if m:
@@ -824,6 +860,23 @@ def merge_extractions(parts: list[dict[str, Any]]) -> dict[str, Any]:
 def to_form_demo(data: dict[str, Any]) -> dict[str, Any]:
     skip = {"_source", "_filename", "_fields_lus", "_text_preview", "_kind", "_error", "_warnings", "_sources"}
     demo = {k: v for k, v in data.items() if k not in skip and v not in (None, "")}
+    if demo.get("apprenti_nir"):
+        demo["apprenti_nir"] = _clean_nir(str(demo["apprenti_nir"]))
+    # Sépare tél/mail collés dans un seul champ
+    for prefix in ("employeur", "apprenti", "maitre", "rep"):
+        tk, mk = f"{prefix}_tel", f"{prefix}_mail"
+        if demo.get(tk) and "@" in str(demo[tk]):
+            t, m = _split_tel_mail(str(demo[tk]))
+            if t:
+                demo[tk] = t
+            if m and not demo.get(mk):
+                demo[mk] = m
+        if demo.get(mk) and re.search(r"0[1-9]", str(demo[mk])) and "@" in str(demo[mk]):
+            t, m = _split_tel_mail(str(demo[mk]))
+            if m:
+                demo[mk] = m
+            if t and not demo.get(tk):
+                demo[tk] = t
     if not demo.get("employeur_representant") and demo.get("maitre_nom"):
         demo["employeur_representant"] = f"{demo.get('maitre_prenom', '')} {demo.get('maitre_nom', '')}".strip()
     # formation_heures en int pour number_input

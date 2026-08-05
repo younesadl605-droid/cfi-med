@@ -1,11 +1,17 @@
 """
-Rémunération CERFA 10103*14 — notice AKTO / 51649.
+Rémunération CERFA 10103*14 — notice AKTO / 51649 + avenant HCR n°35 (IDCC 1979).
 
-Référence validée : CERFA_SOUALAH_Mohammed.pdf
+Référence validée légal : CERFA_SOUALAH_Mohammed.pdf
   né 05/08/2008 · contrat 01/08/2026 → 31/07/2027
   → 01/08–31/08/2026 : 27 % SMIC
   → 01/09/2026–31/07/2027 : 43 % SMIC
   → salaire embauche 504,09 €
+
+HCR (avenant 35, depuis 01/08/2025) — si IDCC 1979 :
+  16-17 ans : 35 / 45 / 59
+  18-20 ans : 45 / 55 / 71
+  21-25 ans : 55 / 70 / 82
+  26+       : 100 / 100 / 100
 """
 
 from __future__ import annotations
@@ -21,14 +27,20 @@ from app.config_loader import smic_config
 # pour coller au CERFA de référence (504,09 € à 27 %).
 _PUBLISHED_1867_02 = {
     27: 504.09,
+    35: 653.46,
     39: 728.14,
     43: 802.82,
+    45: 840.16,
     51: 952.18,
     53: 989.52,
     55: 1026.86,
+    59: 1101.54,
     61: 1138.88,
     67: 1250.90,
+    70: 1306.91,
+    71: 1325.58,
     78: 1456.28,
+    82: 1530.96,
     100: 1867.02,
 }
 
@@ -102,26 +114,49 @@ def _tranche(age: int) -> int:
     return 3
 
 
-def pourcentage_legal(age: int, annee_exec: int, cfg: dict | None = None) -> int:
-    cfg = cfg or smic_config()
+def _pct_from_table(age: int, annee_exec: int, table: list[dict]) -> int:
     idx = min(max(annee_exec, 1), 3) - 1
-    for t in cfg["legal"]:
+    for t in table:
         if t["age_min"] <= age <= t["age_max"]:
             return int(t["pct"][idx])
     return 100
 
 
+def pourcentage_legal(age: int, annee_exec: int, cfg: dict | None = None) -> int:
+    cfg = cfg or smic_config()
+    return _pct_from_table(age, annee_exec, cfg["legal"])
+
+
+def pourcentage_hcr(age: int, annee_exec: int, cfg: dict | None = None) -> int:
+    """Grille avenant HCR n°35 (IDCC 1979)."""
+    cfg = cfg or smic_config()
+    hcr = cfg.get("hcr") or {}
+    table = hcr.get("grille")
+    if table:
+        return _pct_from_table(age, annee_exec, table)
+    # repli : majoration_points (ancien format)
+    maj = int(hcr.get("majoration_points") or 0)
+    return min(100, pourcentage_legal(age, annee_exec, cfg) + maj)
+
+
+def is_idcc_hcr(idcc: str | int | None) -> bool:
+    digits = "".join(c for c in str(idcc or "") if c.isdigit())
+    return digits.lstrip("0") == "1979" or digits == "1979"
+
+
 def _pct_et_base(age: int, annee_exec: int, use_hcr: bool, cfg: dict) -> tuple[int, str]:
-    pct = pourcentage_legal(age, annee_exec, cfg)
-    base = "SMIC"
+    """
+    Retourne (pourcentage, base SMIC|SMC).
+    Si use_hcr : applique la grille avenant 35, base = max(SMIC, SMC).
+    Sinon : grille légale SMIC.
+    """
     if use_hcr:
-        maj = int(cfg.get("hcr", {}).get("majoration_points") or 0)
-        pct = min(100, pct + maj)
+        pct = pourcentage_hcr(age, annee_exec, cfg)
         smc = float(cfg.get("hcr", {}).get("smc_mensuel") or cfg["smic"]["mensuel_brut"])
         smic = float(cfg["smic"]["mensuel_brut"])
-        if age >= 21 and smc > smic:
-            base = "SMC"
-    return pct, base
+        base = "SMC" if smc > smic + 0.005 else "SMIC"
+        return pct, base
+    return pourcentage_legal(age, annee_exec, cfg), "SMIC"
 
 
 def _montant(pct: int, base: str, cfg: dict) -> float:
@@ -168,12 +203,19 @@ def calculer_remuneration(
     date_debut: date,
     date_fin: date,
     use_hcr: bool = False,
+    idcc: str | int | None = None,
     annee_depart: int = 1,
     smic_override: float | None = None,
 ) -> GrilleRemuneration:
+    """
+    use_hcr=True ou IDCC 1979 → grille avenant HCR n°35 (plus favorable).
+    """
     cfg = smic_config()
     if smic_override:
         cfg = {**cfg, "smic": {**cfg["smic"], "mensuel_brut": float(smic_override)}}
+
+    # Auto HCR si IDCC 1979 (sauf désactivation explicite via use_hcr=False et idcc non 1979)
+    apply_hcr = bool(use_hcr) or is_idcc_hcr(idcc)
 
     smic = float(cfg["smic"]["mensuel_brut"])
     start_idx = max(1, min(4, int(annee_depart or 1)))
@@ -187,7 +229,7 @@ def calculer_remuneration(
             break
         y_end = min(_add_years(date_debut, offset + 1) - timedelta(days=1), date_fin)
         for s, e, age in _split_age(y_start, y_end, date_naissance):
-            pct, base = _pct_et_base(age, year_i, use_hcr, cfg)
+            pct, base = _pct_et_base(age, year_i, apply_hcr, cfg)
             periodes.append(
                 SousPeriode(
                     debut=s,
@@ -211,7 +253,7 @@ def calculer_remuneration(
         periodes=periodes,
         salaire_embauche=salaire,
         smic_mensuel=smic,
-        grille="hcr" if use_hcr else "legal",
+        grille="hcr" if apply_hcr else "legal",
     )
 
 
