@@ -22,6 +22,8 @@ from app.extract import extract_file, merge_extractions, summarize_extraction, t
 from app.fill_cerfa import data_from_dates, generate_cerfa
 from app.remuneration import calculer_remuneration, is_idcc_hcr
 
+APP_VERSION = "2026-08-06-v3"
+
 st.set_page_config(
     page_title="CFI Méditerranée — Documents apprentissage",
     page_icon="📄",
@@ -333,7 +335,8 @@ def main():
         unsafe_allow_html=True,
     )
 
-    with st.sidebar:
+    with st.sidebar.caption(f"build {APP_VERSION}")
+st.sidebar:
         st.markdown("### CFI Méditerranée")
         c = CFI["cfa"]
         st.caption(f"UAI **{c['uai']}** · SIRET **{c['siret']}**")
