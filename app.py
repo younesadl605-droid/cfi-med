@@ -135,6 +135,28 @@ def dget(key, default=""):
     return (st.session_state.get("demo") or {}).get(key, default)
 
 
+def as_date(val, default: date | None = None) -> date:
+    """Normalise date / str ISO pour les date_input Streamlit (évite crash si str)."""
+    if val is None or val == "":
+        return default if default is not None else date.today()
+    if isinstance(val, date):
+        return val
+    s = str(val).strip()
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            pass
+    m = re.search(r"(\d{1,2})[/.](\d{1,2})[/.](\d{4})", s)
+    if m:
+        try:
+            return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            pass
+    return default if default is not None else date.today()
+
+
 # Mapping clé métier → key widget Streamlit (pour forcer le refresh après import)
 WIDGET_KEYS = {
     "employeur_denomination": "emp_denom",
@@ -483,6 +505,15 @@ def main():
                 for w in last["_warnings"]:
                     st.warning(w)
             missing = []
+            present = []
+            demo_ss = st.session_state.get("demo") or {}
+
+            def _has(key: str) -> bool:
+                v = demo_ss.get(key)
+                if v in (None, ""):
+                    v = last.get(key)
+                return v not in (None, "")
+
             for lab, key in [
                 ("Employeur", "employeur_denomination"),
                 ("SIRET", "employeur_siret"),
@@ -491,10 +522,18 @@ def main():
                 ("Maître", "maitre_nom"),
                 ("Début contrat", "d_debut"),
             ]:
-                if not last.get(key) and not (st.session_state.get("demo") or {}).get(key):
+                if _has(key):
+                    present.append(lab)
+                else:
                     missing.append(lab)
+            if present:
+                st.caption("Détectés : " + ", ".join(present))
             if missing:
-                st.info("À compléter manuellement : " + ", ".join(missing))
+                st.info(
+                    "À compléter manuellement : "
+                    + ", ".join(missing)
+                    + " — regarde aussi les onglets 2 à 4 (parfois déjà préremplis)."
+                )
             else:
                 st.success("Champs principaux présents — passe à l’onglet **6 · Générer** (ou corrige avant).")
 
@@ -533,8 +572,8 @@ def main():
             emp_effectif = st.text_input("Effectif total", value=str(dget("employeur_effectif", "")), key=fg("emp_effectif"))
             emp_idcc = st.text_input(
                 "IDCC",
-                value=str(dget("employeur_idcc", "1979")),
-                help="1979 = HCR → grille avenant n°35 appliquée automatiquement",
+                value=str(dget("employeur_idcc", "")),
+                help="1979 = HCR → grille avenant n°35. 1501 = restauration rapide → grille légale SMIC.",
                 key=fg("emp_idcc"),
             )
             emp_tel = st.text_input(
@@ -574,7 +613,7 @@ def main():
             )
             app_dn = st.date_input(
                 "Date de naissance *",
-                value=dget("apprenti_dn", date(2008, 1, 1)),
+                value=as_date(dget("apprenti_dn", None), date(2008, 1, 1)),
                 min_value=date(1970, 1, 1),
                 max_value=date.today(),
                 key=fg("app_dn"),
@@ -660,7 +699,7 @@ def main():
             mai_prenom = st.text_input("Prénom maître *", value=str(dget("maitre_prenom", "")), key=fg("mai_prenom"))
             mai_dn = st.date_input(
                 "Naissance maître",
-                value=dget("maitre_dn", date(1990, 1, 1)),
+                value=as_date(dget("maitre_dn", None), date(1990, 1, 1)),
                 min_value=date(1940, 1, 1),
                 key=fg("mai_dn"),
             )
@@ -704,15 +743,15 @@ def main():
                 key=fg("annee_depart"),
             )
         with c2:
-            d_concl = st.date_input("Conclusion *", value=dget("d_concl", date.today()), key=fg("d_concl"))
-            d_debut = st.date_input("Début exécution *", value=dget("d_debut", date.today()), key=fg("d_debut"))
+            d_concl = st.date_input("Conclusion *", value=as_date(dget("d_concl", None), date.today()), key=fg("d_concl"))
+            d_debut = st.date_input("Début exécution *", value=as_date(dget("d_debut", None), date.today()), key=fg("d_debut"))
             d_fin = st.date_input(
                 "Fin contrat *",
-                value=dget("d_fin", date.today() + timedelta(days=365)),
+                value=as_date(dget("d_fin", None), date.today() + timedelta(days=365)),
                 key=fg("d_fin"),
             )
         with c3:
-            d_pratique = st.date_input("Début pratique employeur", value=dget("d_pratique", date.today()), key=fg("d_pratique"))
+            d_pratique = st.date_input("Début pratique employeur", value=as_date(dget("d_pratique", None), date.today()), key=fg("d_pratique"))
             duree_h = st.number_input("Heures / semaine", 1, 48, 35, key=fg("duree_h"))
             duree_min = st.number_input("Minutes", 0, 59, 0, key=fg("duree_min"))
 
@@ -727,38 +766,56 @@ def main():
         )
 
         grille = None
-        if d_fin >= d_debut:
-            # HCR auto si IDCC 1979 (use_hcr ou idcc)
-            grille = calculer_remuneration(
-                date_naissance=app_dn,
-                date_debut=d_debut,
-                date_fin=d_fin,
-                use_hcr=use_hcr or is_idcc_hcr(emp_idcc),
-                idcc=emp_idcc,
-                annee_depart=annee_depart,
-                smic_override=smic_val,
-            )
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Salaire brut à l'embauche", f"{grille.salaire_embauche:.2f} €")
-            m2.metric("1ʳᵉ période", f"{grille.periodes[0].pourcentage} % {grille.periodes[0].base}")
-            m3.metric("Grille", "HCR 1979" if grille.grille == "hcr" else "Légal")
-            st.dataframe(
-                [
-                    {
-                        "Année": p.annee_execution,
-                        "Du": p.debut.strftime("%d/%m/%Y"),
-                        "Au": p.fin.strftime("%d/%m/%Y"),
-                        "Âge": p.age,
-                        "%": p.pourcentage,
-                        "Base": p.base,
-                        "Montant": f"{p.montant:.2f} €",
-                    }
-                    for p in grille.periodes
-                ],
-                use_container_width=True,
-                hide_index=True,
-            )
-            st.caption("Changement d'âge (18/21/26) : effet au 1er du mois suivant — scinde la ligne.")
+        if d_fin < d_debut:
+            st.error("La date de fin de contrat doit être postérieure au début d'exécution.")
+        else:
+            try:
+                grille = calculer_remuneration(
+                    date_naissance=as_date(app_dn),
+                    date_debut=as_date(d_debut),
+                    date_fin=as_date(d_fin),
+                    use_hcr=bool(use_hcr) or is_idcc_hcr(emp_idcc),
+                    idcc=emp_idcc,
+                    annee_depart=annee_depart,
+                    smic_override=smic_val,
+                )
+            except Exception as e:
+                st.error(f"Erreur calcul rémunération : {e}")
+                grille = None
+            if grille and grille.periodes:
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Salaire brut à l'embauche", f"{grille.salaire_embauche:.2f} €")
+                m2.metric("1ʳᵉ période", f"{grille.periodes[0].pourcentage} % {grille.periodes[0].base}")
+                m3.metric("Grille", "HCR 1979" if grille.grille == "hcr" else "Légal SMIC")
+                st.dataframe(
+                    [
+                        {
+                            "Année": p.annee_execution,
+                            "Du": p.debut.strftime("%d/%m/%Y"),
+                            "Au": p.fin.strftime("%d/%m/%Y"),
+                            "Âge": p.age,
+                            "%": p.pourcentage,
+                            "Base": p.base,
+                            "Montant": f"{p.montant:.2f} €",
+                        }
+                        for p in grille.periodes
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                if grille.grille == "legal":
+                    st.caption(
+                        "Grille **légale** (27/43/53 · 39/51/61 · 55/67/78). "
+                        "Changement d'âge (18/21/26) : effet au **1er du mois suivant**. "
+                        "IDCC ≠ 1979 → pas de majoration HCR (35/45…)."
+                    )
+                else:
+                    st.caption(
+                        "Grille **HCR avenant n°35** (IDCC 1979) : 35/45/59 · 45/55/71 · 55/70/82 · 100%. "
+                        "Plus favorable que le légal."
+                    )
+            elif grille is not None:
+                st.warning("Aucune période calculée — vérifie les dates.")
 
     # ── 5 Formation ─────────────────────────────────────────────────────
     with tabs[5]:
@@ -830,10 +887,10 @@ def main():
                 key=fg("form_heures"),
             )
             form_distance = st.number_input("Dont à distance", 0, 5000, 0, key=fg("form_distance"))
-            d_cfa = st.date_input("Début formation CFA *", value=dget("d_cfa", date.today()), key=fg("d_cfa"))
+            d_cfa = st.date_input("Début formation CFA *", value=as_date(dget("d_cfa", None), date.today()), key=fg("d_cfa"))
             d_exam = st.date_input(
                 "Fin examens *",
-                value=dget("d_exam", date.today() + timedelta(days=360)),
+                value=as_date(dget("d_exam", None), date.today() + timedelta(days=360)),
                 key=fg("d_exam"),
             )
             npec = st.number_input(
