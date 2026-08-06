@@ -228,6 +228,10 @@ def apply_demo_to_form(demo: dict) -> None:
     # Normalise NIR (13 chiffres) et tél/mail collés
     if demo.get("apprenti_nir"):
         demo["apprenti_nir"] = re.sub(r"\D", "", str(demo["apprenti_nir"]))[:13]
+    # Dates → objets date (évite crash date_input si str ISO)
+    for dk in ("apprenti_dn", "maitre_dn", "d_concl", "d_debut", "d_fin", "d_pratique", "d_cfa", "d_exam"):
+        if dk in demo and demo[dk] not in (None, ""):
+            demo[dk] = as_date(demo[dk])
     for prefix in ("employeur", "apprenti"):
         tk, mk = f"{prefix}_tel", f"{prefix}_mail"
         raw_t = str(demo.get(tk) or "")
