@@ -102,6 +102,7 @@ CERFA_FIELD_MAP: dict[str, str] = {
     "Zone de texte 8_102": "formation_heures_distance",
 }
 
+
 SKIP_VALUES = {
     "à compléter",
     "a completer",
@@ -129,13 +130,26 @@ def _is_skip(val: str) -> bool:
         return True
     if v.startswith("à déterminer") or v.startswith("a determiner"):
         return True
-    if v.startswith("\u26a0") or v.startswith("⚠") or v.startswith("⚠️"):
-        return True
-    if "champ entièrement vide" in v or "champ vide" in v:
+    if "champ entièrement vide" in v or "champ vide sur le" in v:
         return True
     if v.startswith("champ texte"):
         return True
+    # ⚠ seul sans contenu utile
+    stripped = re.sub(r"^[⚠⚠️\s]+", "", v).strip()
+    if not stripped:
+        return True
+    if stripped.startswith("champ") and "vide" in stripped:
+        return True
     return False
+
+
+def _strip_warn(val: str) -> str:
+    """Retire préfixe ⚠ et guillemets décoratifs."""
+    v = html.unescape((val or "").strip())
+    v = re.sub(r"^[⚠⚠️\s]+", "", v).strip()
+    for ch in ("\u00ab", "\u00bb", '"', "'"):
+        v = v.strip(ch)
+    return v.strip()
 
 
 def _parse_date_parts(j: str, m: str, a: str) -> date | None:
@@ -167,14 +181,14 @@ def _clean_nir(v: str) -> str:
     """NIR = 13 chiffres (sans clé). Accepte 15 chiffres (avec clé) ou espacés."""
     digits = re.sub(r"\D", "", v or "")
     if len(digits) >= 15:
-        return digits[:13]  # retire la clé à 2 chiffres
+        return digits[:13]
     if len(digits) >= 13:
         return digits[:13]
     return digits
 
 
 def _split_tel_mail(raw: str) -> tuple[str, str]:
-    """Sépare tel et mail (tiret, slash, point médian ·)."""
+    """Sépare tel et mail (tiret, slash, point médian)."""
     raw = html.unescape((raw or "").strip())
     if not raw:
         return "", ""
@@ -198,8 +212,7 @@ def _split_tel_mail(raw: str) -> tuple[str, str]:
 
 def _parse_address(addr: str) -> dict[str, str]:
     """'26 rue du Jarret, 13004 Marseille' → num, voie, cp, commune."""
-    addr = (addr or "").strip()
-    # retire parenthèses type "(siège...)"
+    addr = html.unescape((addr or "").strip())
     addr = re.sub(r"\s*\([^)]*\)\s*$", "", addr).strip()
     out: dict[str, str] = {}
     m = re.match(
@@ -239,23 +252,20 @@ def _split_nom_prenom(full: str) -> tuple[str, str]:
     'WILL Nicolas' → (WILL, Nicolas)
     Convention fiche : NOM en majuscules puis prénom.
     """
-    full = (full or "").strip()
+    full = html.unescape((full or "").strip())
     full = re.sub(r"^(M\.|Mme|Mr|Monsieur|Madame)\s+", "", full, flags=re.I).strip()
     parts = full.split()
     if not parts:
         return "", ""
     if len(parts) == 1:
         return parts[0].upper(), ""
-    # Si premier mot tout en majuscules → nom de famille
     if parts[0].isupper() or parts[0] == parts[0].upper():
         return parts[0].upper(), " ".join(parts[1:])
-    # Sinon dernier mot = nom
     return parts[-1].upper(), " ".join(parts[:-1])
 
 
-
 KNOWN_LABELS = {
-    "raison sociale", "type de structure", "siret",
+    "raison sociale", "type de structure", "enseigne commerciale", "siret",
     "siret (établissement d'exécution)", "siret (etablissement d'execution)",
     "adresse complète", "adresse complete", "adresse",
     "code ape / naf", "code ape",
@@ -265,6 +275,7 @@ KNOWN_LABELS = {
     "code idcc (convention collective)", "code idcc", "opco",
     "nom + qualité du représentant", "nom + qualite du representant",
     "responsable cité par le candidat", "responsable cite par le candidat",
+    "direction de la société", "direction de la societe",
     "téléphone / email", "telephone / email", "téléphone", "telephone", "courriel", "email",
     "nom + prénom", "nom + prenom",
     "nom de naissance + premier prénom", "nom de naissance + premier prenom",
@@ -275,6 +286,7 @@ KNOWN_LABELS = {
     "situation avant le contrat", "situation avant ce contrat",
     "handicap / rqth (oui/non)", "handicap / rqth",
     "représentant légal (mineur)", "representant legal (mineur)", "représentant légal",
+    "représentant légal (apprenti mineur)", "éducatrice référente", "structure d'hébergement",
     "emploi occupé", "emploi occupe",
     "diplôme / niveau de qualification", "diplome / niveau de qualification",
     "diplôme ou titre le plus élevé obtenu", "diplome ou titre le plus eleve obtenu",
@@ -291,45 +303,78 @@ KNOWN_LABELS = {
     "code diplôme / rncp", "code diplome / rncp", "code du diplôme", "code du diplome", "code rncp",
     "diplôme ou titre visé (code cerfa)", "diplome ou titre vise (code cerfa)",
     "organisme de formation", "dénomination du cfa responsable", "denomination du cfa responsable",
-    "uai", "n° uai du cfa", "nombre d'heures de formation",
+    "uai", "n° uai du cfa", "n° siret du cfa", "nombre d'heures de formation",
     "durée de la formation", "duree de la formation",
-    "dates de début et fin de formation", "dates de formation",
+    "dates de début et fin de formation", "dates de formation", "dates de formation en cfa",
     "npec (niveau de prise en charge)",
     "dernier diplôme ou titre préparé", "dernier diplome ou titre prepare",
     "dernière classe / année suivie", "derniere classe / annee suivie",
     "intitulé précis du dernier diplôme ou titre préparé", "scolarité déclarée",
+    "situation de famille", "sportif de haut niveau",
+    "projet de création / reprise d'entreprise",
 }
 
 
 def _norm_label(lab: str) -> str:
     lab = html.unescape((lab or "").strip().lower())
     lab = lab.replace("\u00a0", " ")
+    lab = re.sub(r"^[⚠⚠️\s]+", "", lab)
     lab = re.sub(r"\s+", " ", lab)
-    return lab
+    return lab.strip()
 
 
 def _is_known_label(lab: str) -> bool:
     n = _norm_label(lab)
+    # "Code 01" / "Code 13" = VALEUR, pas label
+    if re.match(r"^code\s*\d{1,3}\s*$", n):
+        return False
+    if re.match(r"^\d{1,3}\s*$", n):
+        return False
+    if re.match(r"^\d{1,2}\s*[—–\-]", n):
+        return False
     if n in KNOWN_LABELS:
         return True
     for k in KNOWN_LABELS:
         if n.startswith(k) or k.startswith(n):
             if abs(len(n) - len(k)) < 40:
                 return True
-    if len(n) < 70 and not re.search(r"\d{5}", n) and not re.search(r"@|€", n):
+    if len(n) < 80 and not re.search(r"\d{5}", n) and not re.search(r"@|€", n):
         if n.endswith(":") or re.match(
-            r"^(nom|date|code|type|adresse|téléphone|telephone|courriel|email|siret|nir|opco|effectif|nationalit|régime|regime|intitulé|intitule|diplôme|diplome|formation|situation|lieu|durée|duree|dernier)",
+            r"^(nom|date|code|type|adresse|téléphone|telephone|courriel|email|siret|nir|opco|effectif|nationalit|régime|regime|intitulé|intitule|diplôme|diplome|formation|situation|lieu|durée|duree|dernier|représentant|representant|emploi|niveau|direction|enseigne|éducatrice|structure)",
             n,
         ):
+            if re.match(r"^code\s+\d", n):
+                return False
             return True
     return False
 
 
 def _label_value_pairs(text: str) -> dict[str, str]:
-    """Label→valeur : ligne suivante (DOCX CFI) ou même ligne (label: valeur)."""
+    """Label→valeur (ligne suivante ou même ligne). Fusionne suites coupées."""
     text = html.unescape(text.replace("\u00a0", " "))
-    lines = [ln.strip() for ln in text.splitlines()]
-    lines = [ln for ln in lines if ln]
+    raw_lines = [ln.strip() for ln in text.splitlines()]
+    raw_lines = [ln for ln in raw_lines if ln]
+    lines: list[str] = []
+    for ln in raw_lines:
+        # Ne fusionner QUE si la ligne courante est une suite de valeur
+        # (parenthèse, tiret) ET que la ligne précédente n'est PAS un label
+        # (sinon "Courriel" + "email@x.com" ou "Rep légal" + "l'ASE" sont collés).
+        if (
+            lines
+            and not re.match(r"^\d+\.\s", ln)
+            and not _is_known_label(ln)
+            and not _is_known_label(lines[-1])
+            and (
+                ln.startswith("(")
+                or ln.startswith("—")
+                or ln.startswith("–")
+                or ln.startswith(",")
+            )
+        ):
+            lines[-1] = lines[-1] + " " + ln
+        else:
+            lines.append(ln)
+
     pairs: dict[str, str] = {}
     i = 0
     while i < len(lines):
@@ -337,27 +382,32 @@ def _label_value_pairs(text: str) -> dict[str, str]:
         if re.match(r"^\d+\.\s+\S", lab):
             i += 1
             continue
-        if ":" in lab and not re.match(r"^\d", lab):
+        lab_key = _norm_label(lab)
+        if ":" in lab and not re.match(r"^\d", lab) and _is_known_label(lab):
             left, right = lab.split(":", 1)
-            if right.strip() and len(left) < 70 and _is_known_label(left):
+            if right.strip() and len(left) < 70:
                 pairs[_norm_label(left)] = right.strip()
                 i += 1
                 continue
         if i + 1 < len(lines):
             nxt = lines[i + 1]
             if _is_known_label(lab) and not re.match(r"^\d+\.\s", nxt) and not _is_known_label(nxt):
-                pairs[_norm_label(lab)] = nxt
+                pairs[lab_key] = nxt
                 i += 2
                 continue
             if (
                 not re.match(r"^\d+\.\s", lab)
-                and len(lab) < 70
+                and len(lab) < 80
                 and not re.search(r"\d{5}|@", lab)
                 and not re.match(r"^\d+\.\s", nxt)
                 and not _is_known_label(nxt)
-                and (lab[0].isupper() or lab.lower().startswith(("n°", "code", "type", "date")))
+                and (
+                    lab[0].isupper()
+                    or lab.startswith("⚠")
+                    or lab.lower().startswith(("n°", "code", "type", "date"))
+                )
             ):
-                pairs[_norm_label(lab)] = nxt
+                pairs[lab_key] = nxt
                 i += 2
                 continue
         i += 1
@@ -645,7 +695,10 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
         par_pairs, "situation avant ce contrat", "situation avant le contrat"
     )
     if sit and not _is_skip(sit):
-        if re.search(r"scolaire", sit, re.I):
+        mcode = re.search(r"[Cc]ode\s*0*(\d{1,2})\b", sit) or re.search(r"^\s*0*(\d{1,2})\s*$", sit.strip())
+        if mcode:
+            out["apprenti_situation_avant"] = mcode.group(1)  # "01" → "1"
+        elif re.search(r"scolaire", sit, re.I):
             out["apprenti_situation_avant"] = "1"
         elif re.search(r"demandeur|recherche d.un emploi|france travail", sit, re.I):
             out["apprenti_situation_avant"] = "11"
@@ -683,8 +736,21 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
     elif out.get("apprenti_dernier_diplome") == "13":
         out["apprenti_intitule_diplome"] = "Aucun diplôme ni titre préparé"
 
-    rep_leg = _get(app_pairs, "représentant légal (mineur)", "representant legal", "représentant légal")
-    if rep_leg and not _is_skip(rep_leg) and not re.search(r"sans objet|majeur", rep_leg, re.I):
+    rep_leg = ""
+    for pk, pv in app_pairs.items():
+        if "représentant" in pk or "representant" in pk:
+            rep_leg = pv
+            break
+    if not rep_leg:
+        rep_leg = _get(
+            app_pairs,
+            "représentant légal (apprenti mineur)",
+            "représentant légal (mineur)",
+            "representant legal",
+            "représentant légal",
+        )
+    if rep_leg and not _is_skip(rep_leg) and not re.search(r"sans objet|\bmajeur\b", rep_leg, re.I):
+        rep_leg = _strip_warn(rep_leg)
         parts = re.split(r"\s*[—–\-]\s*", rep_leg, maxsplit=1)
         out["rep_nom"] = re.sub(r"^(M\.|Mme|Mr|Monsieur|Madame)\s+", "", parts[0], flags=re.I).strip()
         if len(parts) > 1:
@@ -706,14 +772,14 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             out["maitre_dn"] = d
     memp = _get(mai_pairs, "emploi occupé", "emploi occupe")
     if memp and not _is_skip(memp):
-        out["maitre_emploi"] = memp
+        out["maitre_emploi"] = _strip_warn(memp)
     mdip = _get(mai_pairs, "diplôme ou titre le plus élevé obtenu", "diplôme / niveau", "diplome / niveau")
     if mdip and not _is_skip(mdip):
-        out["maitre_diplome"] = mdip.split("/")[0].strip()
+        out["maitre_diplome"] = _strip_warn(mdip.split("/")[0].strip())
     mniv = _get(mai_pairs, "niveau de diplôme le plus élevé obtenu", "niveau de diplome")
     if mniv and not _is_skip(mniv):
-        m = re.search(r"\b(\d{2})\b", mniv)
-        out["maitre_niveau_diplome"] = m.group(1) if m else mniv[:5]
+        m = re.search(r"\b(\d{1,2})\b", mniv)
+        out["maitre_niveau_diplome"] = m.group(1).zfill(2) if m else mniv[:5]
     mmail = _get(mai_pairs, "courriel", "email", "téléphone / email")
     if mmail and not _is_skip(mmail):
         t, m = _split_tel_mail(mmail)
@@ -754,7 +820,13 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
         out.setdefault("d_pratique", out["d_debut"])
 
     duree = _get(ctr_pairs, "durée hebdomadaire du travail", "durée hebdomadaire de travail", "duree hebdomadaire")
+    if not duree:
+        for pk, pv in ctr_pairs.items():
+            if "durée" in pk or "duree" in pk:
+                duree = pv
+                break
     if duree:
+        duree = _strip_warn(duree)
         m = re.search(r"(\d{1,2})\s*h\s*(\d{0,2})", duree, re.I)
         if m:
             out["contrat_duree_h"] = m.group(1)
@@ -782,15 +854,18 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             out["diplome_code"] = m.group(1)
     rncp = _get(form_pairs, "code rncp", "code diplôme / rncp", "code diplome / rncp")
     if rncp:
-        m = re.search(r"(\d{4,6})", rncp)
-        if m:
-            out["diplome_rncp"] = m.group(1)
+        digits = re.sub(r"\D", "", rncp)
+        if len(digits) >= 4:
+            out["diplome_rncp"] = digits[:6]
     heures = _get(form_pairs, "durée de la formation", "duree de la formation", "nombre d'heures de formation")
     if heures:
         m = re.search(r"(\d{3,4})", heures)
         if m:
             out["formation_heures"] = m.group(1)
-    df = _get(form_pairs, "dates de début et fin de formation", "dates de formation")
+    df = (
+        _get(form_pairs, "dates de début et fin de formation", "dates de formation")
+        or _get(form_pairs, "dates de formation en cfa")
+    )
     if df and not _is_skip(df):
         dates = re.findall(r"\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}", df)
         if len(dates) >= 1:
