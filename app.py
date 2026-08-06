@@ -22,7 +22,7 @@ from app.extract import extract_file, merge_extractions, summarize_extraction, t
 from app.fill_cerfa import data_from_dates, generate_cerfa
 from app.remuneration import calculer_remuneration, is_idcc_hcr
 
-APP_VERSION = "2026-08-06-v3"
+APP_VERSION = "2026-08-06-v4"
 
 st.set_page_config(
     page_title="CFI Méditerranée — Documents apprentissage",
@@ -335,8 +335,8 @@ def main():
         unsafe_allow_html=True,
     )
 
-    with st.sidebar.caption(f"build {APP_VERSION}")
-st.sidebar:
+    with st.sidebar:
+        st.caption(f"build {APP_VERSION}")
         st.markdown("### CFI Méditerranée")
         c = CFI["cfa"]
         st.caption(f"UAI **{c['uai']}** · SIRET **{c['siret']}**")
@@ -435,7 +435,7 @@ st.sidebar:
     # ── 0 Import documents ──────────────────────────────────────────────
     with tabs[0]:
         st.subheader("Téléverser les documents du dossier")
-        st.caption(f"Moteur d’import v2 · fiche récap + CERFA · gen {st.session_state.get('form_gen', 0)}")
+        st.caption(f"Moteur d’import v4 · build {APP_VERSION} · gen {st.session_state.get('form_gen', 0)}")
         st.markdown(
             """
             Dépose **un ou plusieurs** fichiers :
