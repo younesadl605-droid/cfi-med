@@ -130,6 +130,14 @@ def _is_skip(val: str) -> bool:
         return True
     if v.startswith("à déterminer") or v.startswith("a determiner"):
         return True
+    if v.startswith("à communiquer") or v.startswith("a communiquer"):
+        return True
+    if v.startswith("à préciser") or v.startswith("a preciser") or v.startswith("a préciser"):
+        return True
+    if v.startswith("non communiqué") or v.startswith("non communique"):
+        return True
+    if v in {"à communiquer", "a communiquer", "à préciser", "a preciser"}:
+        return True
     if "champ entièrement vide" in v or "champ vide sur le" in v:
         return True
     if v.startswith("champ texte"):
@@ -513,7 +521,7 @@ def is_fiche_recap(text: str) -> bool:
 def extract_fiche_recap(text: str) -> dict[str, Any]:
     """Parse dédié Fiche Récapitulative CFI (formats SOUALAH + HUSSAIN)."""
     text = html.unescape(text.replace("\u00a0", " "))
-    out: dict[str, Any] = {"_source": "fiche_recap"}
+    out: dict[str, Any] = {"_source": "fiche_recap", "_warnings": []}
     sections = _split_sections(text)
     emp_pairs = _label_value_pairs(sections.get("employeur", text))
     app_pairs = _label_value_pairs(sections.get("apprenti", ""))
@@ -567,13 +575,24 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             out["opco"] = "OPCOMMERCE"
         elif re.search(r"\bakto\b", opco, re.I):
             out["opco"] = "AKTO"
-    rep = _get(emp_pairs, "nom + qualité du représentant", "nom + qualite", "responsable cité par le candidat", "responsable cite")
+    rep = _get(
+        emp_pairs,
+        "nom + qualité du représentant",
+        "nom + qualite",
+        "responsable cité par le candidat",
+        "responsable cite",
+        "direction de la société",
+        "direction de la societe",
+    )
     if rep and not _is_skip(rep):
-        parts = re.split(r"\s*[—–\-]\s*", rep, maxsplit=1)
-        out["employeur_representant"] = parts[0].strip()
+        parts = re.split(r"\s*[—–]\s*", rep, maxsplit=1)
+        name = parts[0].strip()
+        # ignore placeholders / notes
+        if name and not re.search(r"communiqu|précis|confirmer", name, re.I):
+            out["employeur_representant"] = name
         if len(parts) > 1:
             qual = re.split(r"[\u00b7•]|\.\s", parts[1], maxsplit=1)[0].strip()
-            if qual:
+            if qual and not re.search(r"confirmer|communiqu|précis|signataire à", qual, re.I):
                 out["employeur_qualite"] = qual
     telmail = _get(emp_pairs, "téléphone / email", "telephone / email")
     if telmail:
@@ -761,27 +780,28 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
 
     # ── Maître ──
     mnp = _get(mai_pairs, "nom + prénom", "nom + prenom")
-    if mnp:
+    if mnp and not _is_skip(mnp) and not re.search(r"communiqu|précis|confirmer", mnp, re.I):
         nom, prenom = _split_nom_prenom(mnp)
-        out["maitre_nom"] = nom
-        out["maitre_prenom"] = prenom
+        if nom and len(nom) > 1:
+            out["maitre_nom"] = nom
+            out["maitre_prenom"] = prenom
     mdn = _get(mai_pairs, "date de naissance")
-    if mdn:
+    if mdn and not _is_skip(mdn):
         d = _parse_date_str(mdn)
         if d:
             out["maitre_dn"] = d
     memp = _get(mai_pairs, "emploi occupé", "emploi occupe")
-    if memp and not _is_skip(memp):
+    if memp and not _is_skip(memp) and not re.search(r"communiqu", memp, re.I):
         out["maitre_emploi"] = _strip_warn(memp)
     mdip = _get(mai_pairs, "diplôme ou titre le plus élevé obtenu", "diplôme / niveau", "diplome / niveau")
-    if mdip and not _is_skip(mdip):
+    if mdip and not _is_skip(mdip) and not re.search(r"communiqu", mdip, re.I):
         out["maitre_diplome"] = _strip_warn(mdip.split("/")[0].strip())
     mniv = _get(mai_pairs, "niveau de diplôme le plus élevé obtenu", "niveau de diplome")
-    if mniv and not _is_skip(mniv):
+    if mniv and not _is_skip(mniv) and not re.search(r"communiqu", mniv, re.I):
         m = re.search(r"\b(\d{1,2})\b", mniv)
         out["maitre_niveau_diplome"] = m.group(1).zfill(2) if m else mniv[:5]
     mmail = _get(mai_pairs, "courriel", "email", "téléphone / email")
-    if mmail and not _is_skip(mmail):
+    if mmail and not _is_skip(mmail) and not re.search(r"communiqu", mmail, re.I):
         t, m = _split_tel_mail(mmail)
         if m:
             out["maitre_mail"] = m
@@ -789,8 +809,13 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", mmail)
             if emails:
                 out["maitre_mail"] = emails[0]
-    if not out.get("maitre_mail") and out.get("employeur_mail"):
+    # Ne PAS copier le mail employeur si le maître est inconnu
+    if not out.get("maitre_mail") and out.get("employeur_mail") and out.get("maitre_nom"):
         out["maitre_mail"] = out["employeur_mail"]
+    if not out.get("maitre_nom"):
+        out.setdefault("_warnings", []).append(
+            "Maître d'apprentissage non renseigné sur la fiche — à saisir manuellement (onglet 3)."
+        )
 
     # ── Contrat ──
     tc = _get(ctr_pairs, "type de contrat (code cerfa)", "type de contrat")
@@ -1052,6 +1077,9 @@ def merge_extractions(parts: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         src = part.get("_filename") or part.get("_source") or "?"
         merged["_sources"].append(f"{src} ({part.get('_source', '?')})")
+        for w in part.get("_warnings") or []:
+            if w and w not in merged["_warnings"]:
+                merged["_warnings"].append(w)
         src_type = part.get("_source", "")
         for k, v in part.items():
             if k in meta or v in (None, ""):
@@ -1089,7 +1117,21 @@ def to_form_demo(data: dict[str, Any]) -> dict[str, Any]:
             if t and not demo.get(tk):
                 demo[tk] = t
     if not demo.get("employeur_representant") and demo.get("maitre_nom"):
-        demo["employeur_representant"] = f"{demo.get('maitre_prenom', '')} {demo.get('maitre_nom', '')}".strip()
+        if not _is_skip(str(demo.get("maitre_nom"))) and len(str(demo.get("maitre_nom"))) > 1:
+            demo["employeur_representant"] = f"{demo.get('maitre_prenom', '')} {demo.get('maitre_nom', '')}".strip()
+    # Detect formation from RNCP / intitulé
+    rncp = re.sub(r"\D", "", str(demo.get("diplome_rncp") or ""))
+    inti = (demo.get("diplome_intitule") or "").lower()
+    if rncp == "38430" or ("cap cuisine" in inti and "pâtiss" not in inti):
+        demo["formation_key"] = "cap_cuisine"
+    elif rncp == "37859" or "commis" in inti:
+        demo["formation_key"] = "tfp_commis_cuisine"
+    elif rncp == "38765" or "pâtiss" in inti or "patiss" in inti:
+        demo["formation_key"] = "cap_patisserie"
+    elif rncp == "37860" or "serveur" in inti:
+        demo["formation_key"] = "tfp_serveur"
+    elif rncp == "37910" or "bac pro" in inti:
+        demo["formation_key"] = "bac_pro_cuisine"
     # formation_heures en int pour number_input
     if "formation_heures" in demo:
         try:

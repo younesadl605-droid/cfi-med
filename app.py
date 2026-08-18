@@ -22,7 +22,7 @@ from app.extract import extract_file, merge_extractions, summarize_extraction, t
 from app.fill_cerfa import data_from_dates, generate_cerfa
 from app.remuneration import calculer_remuneration, is_idcc_hcr
 
-APP_VERSION = "2026-08-06-v4"
+APP_VERSION = "2026-08-18-v5"
 
 st.set_page_config(
     page_title="CFI Méditerranée — Documents apprentissage",
@@ -230,6 +230,21 @@ def apply_demo_to_form(demo: dict) -> None:
     # Normalise NIR (13 chiffres) et tél/mail collés
     if demo.get("apprenti_nir"):
         demo["apprenti_nir"] = re.sub(r"\D", "", str(demo["apprenti_nir"]))[:13]
+    # Formation auto (CAP / TFP / …) d'après RNCP ou intitulé
+    fk = demo.get("formation_key")
+    if fk:
+        st.session_state["formation_key"] = fk
+    else:
+        rncp = re.sub(r"\D", "", str(demo.get("diplome_rncp") or ""))
+        _rncp_map = {
+            "38430": "cap_cuisine",
+            "37859": "tfp_commis_cuisine",
+            "38765": "cap_patisserie",
+            "37860": "tfp_serveur",
+            "37910": "bac_pro_cuisine",
+        }
+        if rncp in _rncp_map:
+            st.session_state["formation_key"] = _rncp_map[rncp]
     # Dates → objets date (évite crash date_input si str ISO)
     for dk in ("apprenti_dn", "maitre_dn", "d_concl", "d_debut", "d_fin", "d_pratique", "d_cfa", "d_exam"):
         if dk in demo and demo[dk] not in (None, ""):
@@ -435,7 +450,7 @@ def main():
     # ── 0 Import documents ──────────────────────────────────────────────
     with tabs[0]:
         st.subheader("Téléverser les documents du dossier")
-        st.caption(f"Moteur d’import v4 · build {APP_VERSION} · gen {st.session_state.get('form_gen', 0)}")
+        st.caption(f"Moteur d’import v5 · build {APP_VERSION} · gen {st.session_state.get('form_gen', 0)}")
         st.markdown(
             """
             Dépose **un ou plusieurs** fichiers :
