@@ -28,7 +28,7 @@ from app.extract import (
 from app.fill_cerfa import data_from_dates, generate_cerfa
 from app.remuneration import calculer_remuneration, is_idcc_hcr
 
-APP_VERSION = "2026-08-19-v7"
+APP_VERSION = "2026-08-19-v8"
 
 st.set_page_config(
     page_title="CFI Méditerranée — Documents apprentissage",
@@ -291,6 +291,92 @@ def fg(base: str) -> str:
     return f"{base}_{st.session_state.get('form_gen', 0)}"
 
 
+def _seed(base: str, value) -> str:
+    """Initialise session_state une seule fois — les saisies manuelles ne sont plus écrasées."""
+    k = fg(base)
+    if k not in st.session_state:
+        st.session_state[k] = value
+    return k
+
+
+def tw(label: str, base: str, demo_key: str | None = None, default: str = "", **kw):
+    raw = dget(demo_key, default) if demo_key else default
+    if raw is None:
+        raw = default
+    if not isinstance(raw, str):
+        raw = str(raw)
+    return st.text_input(label, key=_seed(base, raw), **kw)
+
+
+def sw(label: str, base: str, options: list, demo_key: str | None = None, default: str = "", format_func=None, **kw):
+    raw = dget(demo_key, default) if demo_key else default
+    if options and isinstance(options[0], int):
+        try:
+            raw = int(raw)
+        except (TypeError, ValueError):
+            raw = default if default in options else options[0]
+    else:
+        raw = "" if raw is None else str(raw)
+        if raw not in options:
+            raw = default if default in options else (options[0] if options else "")
+    if raw not in options and options:
+        raw = options[0]
+    return st.selectbox(
+        label,
+        options,
+        key=_seed(base, raw),
+        format_func=format_func or (lambda x: x),
+        **kw,
+    )
+
+
+def dw(label: str, base: str, demo_key: str | None = None, default: date | None = None, **kw):
+    raw = as_date(dget(demo_key, None) if demo_key else None, default or date.today())
+    return st.date_input(label, key=_seed(base, raw), **kw)
+
+
+def nw(label: str, base: str, default, min_value=None, max_value=None, step=None, **kw):
+    k = _seed(base, default)
+    args = {"key": k}
+    if min_value is not None:
+        args["min_value"] = min_value
+    if max_value is not None:
+        args["max_value"] = max_value
+    if step is not None:
+        args["step"] = step
+    args.update(kw)
+    return st.number_input(label, **args)
+
+
+_EU_NAISSANCE = (
+    "allemagne", "belgique", "espagne", "italie", "portugal", "pays-bas", "hollande",
+    "luxembourg", "pologne", "roumanie", "grèce", "grece", "autriche", "suède", "suede",
+    "danemark", "finlande", "irlande", "tchéquie", "tchequie", "hongrie", "slovaquie",
+    "slovénie", "slovenie", "croatie", "bulgarie", "estonie", "lettonie", "lituanie",
+    "malte", "chypre", "union européenne", "union europeenne",
+)
+
+
+def infer_nationalite(dept: str, commune: str = "") -> str:
+    """Notice CERFA : 1 Française, 2 UE, 3 hors UE — d'après le département de naissance."""
+    d = (dept or "").strip().upper().replace(" ", "")
+    digits = re.sub(r"\D", "", d)
+    blob = (commune or "").lower()
+    if digits == "99" or d == "99":
+        if any(h in blob for h in _EU_NAISSANCE):
+            return "2"
+        return "3"
+    if d in ("2A", "2B") or (digits and 1 <= int(digits) <= 976):
+        return "1"
+    return "1"
+
+
+def _on_naissance_change() -> None:
+    dept = str(st.session_state.get(fg("app_dept"), "") or "")
+    commune = str(st.session_state.get(fg("app_ville_n"), "") or "")
+    st.session_state[fg("app_nat")] = infer_nationalite(dept, commune)
+
+
 
 def _mime(path: Path) -> str:
     if path.suffix.lower() == ".pdf":
@@ -390,7 +476,6 @@ def main():
         new_key = keys[labels.index(choice)]
         if new_key != st.session_state.get("formation_key"):
             st.session_state["formation_key"] = new_key
-            # Préremplir les champs diplôme au prochain render
             f = FORMS[new_key]
             demo = dict(st.session_state.get("demo") or {})
             demo.update({
@@ -400,9 +485,18 @@ def main():
                 "diplome_code_type": f.get("code_type", ""),
                 "formation_heures": f.get("heures") or 420,
                 "npec_annuel": float(f.get("npec_annuel") or 0),
-                "opco": f.get("opco") or "AKTO",
+                "opco": f.get("opco") or demo.get("opco") or "AKTO",
             })
-            apply_demo_to_form(demo)
+            st.session_state["demo"] = demo
+            g = st.session_state.get("form_gen", 0)
+            st.session_state[f"dip_intitule_{g}"] = f.get("intitule", "")
+            st.session_state[f"dip_rncp_{g}"] = f.get("rncp", "")
+            st.session_state[f"dip_code_{g}"] = f.get("code_diplome", "")
+            st.session_state[f"dip_type_{g}"] = f.get("code_type", "")
+            st.session_state[f"form_heures_{g}"] = int(f.get("heures") or 420)
+            st.session_state[f"npec_{g}"] = float(f.get("npec_annuel") or 0)
+            if not demo.get("opco"):
+                st.session_state[f"opco_{g}"] = f.get("opco") or "AKTO"
             st.rerun()
         fcur = current_formation()
         st.caption(
@@ -460,7 +554,7 @@ def main():
     # ── 0 Import documents ──────────────────────────────────────────────
     with tabs[0]:
         st.subheader("Téléverser les documents du dossier")
-        st.caption(f"Moteur d’import v7 · build {APP_VERSION} · gen {st.session_state.get('form_gen', 0)}")
+        st.caption(f"Moteur d’import v8 · build {APP_VERSION} · gen {st.session_state.get('form_gen', 0)}")
         st.markdown(
             """
             Dépose **un ou plusieurs** fichiers :
@@ -573,59 +667,50 @@ def main():
     with tabs[1]:
         c1, c2, c3 = st.columns(3)
         with c1:
-            emp_denom = st.text_input("Dénomination *", value=str(dget("employeur_denomination", "")), key=fg("emp_denom"))
-            emp_siret = st.text_input("SIRET (14 chiffres) *", value=str(dget("employeur_siret", "")), max_chars=17, key=fg("emp_siret"))
+            emp_denom = tw("Dénomination *", "emp_denom", "employeur_denomination")
+            emp_siret = tw("SIRET (14 chiffres) *", "emp_siret", "employeur_siret")
             _te = _code_options("type_employeur")
-            emp_type = st.selectbox(
+            emp_type = sw(
                 "Type d'employeur",
+                "emp_type",
                 _te,
-                index=_sel_index(_te, dget("employeur_type", "12"), _te.index("12") if "12" in _te else 0),
+                "employeur_type",
+                "12",
                 format_func=lambda x: _code_label("type_employeur", x),
                 help="Notice AKTO — ne pas confondre avec le type de contrat (11 = 1er contrat).",
-                key=fg("emp_type"),
             )
             _es = _code_options("employeur_specifique")
-            emp_spec = st.selectbox(
+            emp_spec = sw(
                 "Employeur spécifique",
+                "emp_spec",
                 _es,
-                index=_sel_index(_es, dget("employeur_specifique", "0")),
+                "employeur_specifique",
+                "0",
                 format_func=lambda x: _code_label("employeur_specifique", x),
-                key=fg("emp_spec"),
             )
-            emp_rep = st.text_input("Représentant légal (mandat)", value=str(dget("employeur_representant", "")), key=fg("emp_rep"))
+            emp_rep = tw("Représentant légal (mandat)", "emp_rep", "employeur_representant")
         with c2:
-            emp_num = st.text_input("N° voie employeur", value=str(dget("employeur_num_voie", "")), key=fg("emp_num"))
-            emp_voie = st.text_input("Voie employeur", value=str(dget("employeur_voie", "")), key=fg("emp_voie"))
-            emp_cp = st.text_input("Code postal employeur", value=str(dget("employeur_cp", "")), key=fg("emp_cp"))
-            emp_ville = st.text_input("Commune employeur", value=str(dget("employeur_commune", "")), key=fg("emp_ville"))
-            emp_comp = st.text_input("Complément employeur", value="", key=fg("emp_comp"))
+            emp_num = tw("N° voie employeur", "emp_num", "employeur_num_voie")
+            emp_voie = tw("Voie employeur", "emp_voie", "employeur_voie")
+            emp_cp = tw("Code postal employeur", "emp_cp", "employeur_cp")
+            emp_ville = tw("Commune employeur", "emp_ville", "employeur_commune")
+            emp_comp = tw("Complément employeur", "emp_comp", None, "")
         with c3:
-            emp_ape = st.text_input("Code APE", value=str(dget("employeur_ape", "5610C")), key=fg("emp_ape"))
-            emp_effectif = st.text_input("Effectif total", value=str(dget("employeur_effectif", "")), key=fg("emp_effectif"))
-            emp_idcc = st.text_input(
+            emp_ape = tw("Code APE", "emp_ape", "employeur_ape", "5610C")
+            emp_effectif = tw("Effectif total", "emp_effectif", "employeur_effectif")
+            emp_idcc = tw(
                 "IDCC",
-                value=str(dget("employeur_idcc", "")),
+                "emp_idcc",
+                "employeur_idcc",
                 help="1979 = HCR → grille avenant n°35. 1501 = restauration rapide → grille légale SMIC.",
-                key=fg("emp_idcc"),
             )
-            emp_tel = st.text_input(
-                "Téléphone employeur",
-                value=str(dget("employeur_tel", "")),
-                help="Uniquement le numéro (pas l'email)",
-                key=fg("emp_tel"),
-            )
-            emp_mail = st.text_input(
-                "Courriel employeur",
-                value=str(dget("employeur_mail", "")),
-                help="Uniquement l'email (pas le téléphone)",
-                key=fg("emp_mail"),
-            )
+            emp_tel = tw("Téléphone employeur", "emp_tel", "employeur_tel", help="Uniquement le numéro (pas l'email)")
+            emp_mail = tw("Courriel employeur", "emp_mail", "employeur_mail", help="Uniquement l'email (pas le téléphone)")
             _idcc_is_hcr = is_idcc_hcr(emp_idcc)
             use_hcr = st.checkbox(
                 "Grille HCR avenant n°35 (majoration)",
-                value=_idcc_is_hcr or bool(dget("use_hcr", False)),
+                key=_seed("use_hcr", _idcc_is_hcr or bool(dget("use_hcr", False))),
                 help="Activé auto si IDCC 1979. Pourcentages plus favorables que le Code du travail.",
-                key=fg("use_hcr"),
             )
             if _idcc_is_hcr:
                 st.caption("IDCC 1979 détecté → rémunération HCR (35/45/59 · 45/55/71 · 55/70/82 · 100%).")
@@ -634,118 +719,141 @@ def main():
     with tabs[2]:
         a1, a2, a3 = st.columns(3)
         with a1:
-            app_nom = st.text_input("Nom de naissance *", value=str(dget("apprenti_nom", "")), key=fg("app_nom"))
-            app_prenom = st.text_input("Prénom *", value=str(dget("apprenti_prenom", "")), key=fg("app_prenom"))
-            app_nir = st.text_input(
+            app_nom = tw("Nom de naissance *", "app_nom", "apprenti_nom")
+            app_prenom = tw("Prénom *", "app_prenom", "apprenti_prenom")
+            app_nir = tw(
                 "NIR 13 chiffres *",
-                value=str(dget("apprenti_nir", "")),
-                max_chars=20,
+                "app_nir",
+                "apprenti_nir",
                 help="13 chiffres sans la clé (espaces acceptés). Ex : 1 08 08 99 393 758",
-                key=fg("app_nir"),
             )
-            app_dn = st.date_input(
+            app_dn = dw(
                 "Date de naissance *",
-                value=as_date(dget("apprenti_dn", None), date(2008, 1, 1)),
+                "app_dn",
+                "apprenti_dn",
+                date(2008, 1, 1),
                 min_value=date(1970, 1, 1),
                 max_value=date.today(),
-                key=fg("app_dn"),
             )
             app_sexe = st.radio(
                 "Sexe",
                 ["M", "F"],
-                index=0 if dget("apprenti_sexe", "M") == "M" else 1,
                 horizontal=True,
-                key=fg("app_sexe"),
+                key=_seed("app_sexe", "M" if dget("apprenti_sexe", "M") == "M" else "F"),
             )
         with a2:
-            app_dept = st.text_input("Dépt. naissance (99 si étranger)", value=str(dget("apprenti_dept_naissance", "")), key=fg("app_dept"))
-            app_ville_n = st.text_input("Commune naissance", value=str(dget("apprenti_commune_naissance", "")), key=fg("app_ville_n"))
+            app_dept = tw(
+                "Dépt. naissance (99 si étranger)",
+                "app_dept",
+                "apprenti_dept_naissance",
+                on_change=_on_naissance_change,
+            )
+            app_ville_n = tw(
+                "Commune naissance",
+                "app_ville_n",
+                "apprenti_commune_naissance",
+                on_change=_on_naissance_change,
+            )
             _nat = _code_options("nationalite")
-            app_nat = st.selectbox(
-                "Nationalité",
+            _nat_default = str(dget("apprenti_nationalite") or "") or infer_nationalite(
+                str(dget("apprenti_dept_naissance", "")),
+                str(dget("apprenti_commune_naissance", "")),
+            )
+            app_nat = sw(
+                "Nationalité (1 FR · 2 UE · 3 hors UE)",
+                "app_nat",
                 _nat,
-                index=_sel_index(_nat, dget("apprenti_nationalite", "1")),
+                "apprenti_nationalite",
+                _nat_default if _nat_default in _nat else "1",
                 format_func=lambda x: _code_label("nationalite", x),
-                key=fg("app_nat"),
+                help="Calculé d'après le département : France (01–95, 2A/2B, 97x) → 1 ; 99 + pays UE → 2 ; 99 autre → 3. Modifiable.",
             )
+            _inf = infer_nationalite(app_dept, app_ville_n)
+            st.caption(f"D’après le dépt. **{app_dept or '—'}** → code proposé **{_inf}** ({_code_label('nationalite', _inf)}).")
             _reg = _code_options("regime_social")
-            app_regime = st.selectbox(
+            app_regime = sw(
                 "Régime social",
+                "app_regime",
                 _reg,
-                index=_sel_index(_reg, dget("apprenti_regime_social", "2"), _reg.index("2") if "2" in _reg else 0),
+                "apprenti_regime_social",
+                "2",
                 format_func=lambda x: _code_label("regime_social", x),
-                key=fg("app_regime"),
             )
-            app_rqth = st.checkbox("RQTH", value=False, key=fg("app_rqth"))
+            app_rqth = st.checkbox("RQTH", key=_seed("app_rqth", bool(dget("apprenti_rqth", False))))
         with a3:
-            app_num = st.text_input("N° voie apprenti", value=str(dget("apprenti_num_voie", "")), key=fg("app_num"))
-            app_voie = st.text_input("Voie apprenti", value=str(dget("apprenti_voie", "")), key=fg("app_voie"))
-            app_cp = st.text_input("CP apprenti", value=str(dget("apprenti_cp", "")), key=fg("app_cp"))
-            app_ville = st.text_input("Commune apprenti", value=str(dget("apprenti_commune", "")), key=fg("app_ville"))
-            app_tel = st.text_input("Tél. apprenti", value=str(dget("apprenti_tel", "")), help="Numéro seul", key=fg("app_tel"))
-            app_mail = st.text_input("Mail apprenti", value=str(dget("apprenti_mail", "")), help="Email seul", key=fg("app_mail"))
+            app_num = tw("N° voie apprenti", "app_num", "apprenti_num_voie")
+            app_voie = tw("Voie apprenti", "app_voie", "apprenti_voie")
+            app_cp = tw("CP apprenti", "app_cp", "apprenti_cp")
+            app_ville = tw("Commune apprenti", "app_ville", "apprenti_commune")
+            app_tel = tw("Tél. apprenti", "app_tel", "apprenti_tel", help="Numéro seul")
+            app_mail = tw("Mail apprenti", "app_mail", "apprenti_mail", help="Email seul")
 
         st.markdown("**Parcours / diplômes**")
         b1, b2, b3 = st.columns(3)
         with b1:
             _sit = _code_options("situation_avant_contrat")
-            app_sit = st.selectbox(
+            app_sit = sw(
                 "Situation avant contrat",
+                "app_sit",
                 _sit,
-                index=_sel_index(_sit, dget("apprenti_situation_avant", "1")),
+                "apprenti_situation_avant",
+                "1",
                 format_func=lambda x: _code_label("situation_avant_contrat", x),
-                key=fg("app_sit"),
             )
             _dip = _code_options("diplome_plus_eleve")
-            app_dip = st.selectbox(
+            app_dip = sw(
                 "Dernier diplôme / plus élevé",
+                "app_dip",
                 _dip,
-                index=_sel_index(_dip, dget("apprenti_dernier_diplome", "13")),
+                "apprenti_dernier_diplome",
+                "13",
                 format_func=lambda x: _code_label("diplome_plus_eleve", x),
-                key=fg("app_dip"),
             )
         with b2:
             _cl = [""] + _code_options("derniere_classe")
-            app_classe = st.selectbox(
+            app_classe = sw(
                 "Dernière classe (code)",
+                "app_classe",
                 _cl,
-                index=_sel_index(_cl, dget("apprenti_derniere_classe", "") or ""),
+                "apprenti_derniere_classe",
+                "",
                 format_func=lambda x: _code_label("derniere_classe", x) if x else "— Non renseigné",
-                key=fg("app_classe"),
             )
-            app_intitule_dip = st.text_input("Intitulé précis diplôme", value=str(dget("apprenti_intitule_diplome", "")), key=fg("app_intitule_dip"))
+            app_intitule_dip = tw("Intitulé précis diplôme", "app_intitule_dip", "apprenti_intitule_diplome")
         with b3:
             st.markdown("**Représentant légal** (si mineur)")
-            rep_nom = st.text_input("Nom prénom rep. légal", value=str(dget("rep_nom", "")), key=fg("rep_nom"))
-            rep_num = st.text_input("N° rep. légal", value=str(dget("rep_num_voie", "")), key=fg("rep_num"))
-            rep_voie = st.text_input("Voie rep. légal", value=str(dget("rep_voie", "")), key=fg("rep_voie"))
-            rep_cp = st.text_input("CP rep. légal", value=str(dget("rep_cp", "")), key=fg("rep_cp"))
-            rep_ville = st.text_input("Commune rep. légal", value=str(dget("rep_commune", "")), key=fg("rep_ville"))
-            rep_mail = st.text_input("Mail rep. légal", value=str(dget("rep_mail", "")), key=fg("rep_mail"))
+            rep_nom = tw("Nom prénom rep. légal", "rep_nom", "rep_nom")
+            rep_num = tw("N° rep. légal", "rep_num", "rep_num_voie")
+            rep_voie = tw("Voie rep. légal", "rep_voie", "rep_voie")
+            rep_cp = tw("CP rep. légal", "rep_cp", "rep_cp")
+            rep_ville = tw("Commune rep. légal", "rep_ville", "rep_commune")
+            rep_mail = tw("Mail rep. légal", "rep_mail", "rep_mail")
 
     # ── 3 Maître ────────────────────────────────────────────────────────
     with tabs[3]:
         m1, m2 = st.columns(2)
         with m1:
-            mai_nom = st.text_input("Nom maître *", value=str(dget("maitre_nom", "")), key=fg("mai_nom"))
-            mai_prenom = st.text_input("Prénom maître *", value=str(dget("maitre_prenom", "")), key=fg("mai_prenom"))
-            mai_dn = st.date_input(
+            mai_nom = tw("Nom maître *", "mai_nom", "maitre_nom")
+            mai_prenom = tw("Prénom maître *", "mai_prenom", "maitre_prenom")
+            mai_dn = dw(
                 "Naissance maître",
-                value=as_date(dget("maitre_dn", None), date(1990, 1, 1)),
+                "mai_dn",
+                "maitre_dn",
+                date(1990, 1, 1),
                 min_value=date(1940, 1, 1),
-                key=fg("mai_dn"),
             )
-            mai_mail = st.text_input("Mail maître", value=str(dget("maitre_mail", "")), key=fg("mai_mail"))
+            mai_mail = tw("Mail maître", "mai_mail", "maitre_mail")
         with m2:
-            mai_emploi = st.text_input("Emploi *", value=str(dget("maitre_emploi", "Gérant")), key=fg("mai_emploi"))
-            mai_diplome = st.text_input("Diplôme maître *", value=str(dget("maitre_diplome", "")), key=fg("mai_diplome"))
+            mai_emploi = tw("Emploi *", "mai_emploi", "maitre_emploi")
+            mai_diplome = tw("Diplôme maître *", "mai_diplome", "maitre_diplome")
             _mn = [""] + _code_options("niveau_diplome_maitre")
-            mai_niveau = st.selectbox(
+            mai_niveau = sw(
                 "Niveau diplôme maître",
+                "mai_niveau",
                 _mn,
-                index=_sel_index(_mn, dget("maitre_niveau_diplome", "") or ""),
+                "maitre_niveau_diplome",
+                "",
                 format_func=lambda x: _code_label("niveau_diplome_maitre", x) if x else "—",
-                key=fg("mai_niveau"),
             )
 
     # ── 4 Contrat & Rémunération ────────────────────────────────────────
@@ -753,48 +861,48 @@ def main():
         c1, c2, c3 = st.columns(3)
         with c1:
             _tc = _code_options("type_contrat")
-            type_contrat = st.selectbox(
+            type_contrat = sw(
                 "Type de contrat *",
+                "type_contrat",
                 _tc,
-                index=_sel_index(_tc, dget("contrat_type", "11")),
+                "contrat_type",
+                "11",
                 format_func=lambda x: _code_label("type_contrat", x),
-                key=fg("type_contrat"),
             )
             _dg = _code_options("type_derogation")
-            derog = st.selectbox(
+            derog = sw(
                 "Dérogation",
+                "derog",
                 _dg,
-                index=_sel_index(_dg, dget("contrat_derogation", "")),
+                "contrat_derogation",
+                "",
                 format_func=lambda x: _code_label("type_derogation", x),
-                key=fg("derog"),
             )
-            annee_depart = st.selectbox(
+            annee_depart = sw(
                 "Année départ rémunération",
+                "annee_depart",
                 [1, 2, 3],
+                None,
+                1,
                 help="2 si réduction de durée (ex. CAP en 1 an)",
-                key=fg("annee_depart"),
             )
         with c2:
-            d_concl = st.date_input("Conclusion *", value=as_date(dget("d_concl", None), date.today()), key=fg("d_concl"))
-            d_debut = st.date_input("Début exécution *", value=as_date(dget("d_debut", None), date.today()), key=fg("d_debut"))
-            d_fin = st.date_input(
-                "Fin contrat *",
-                value=as_date(dget("d_fin", None), date.today() + timedelta(days=365)),
-                key=fg("d_fin"),
-            )
+            d_concl = dw("Conclusion *", "d_concl", "d_concl", date.today())
+            d_debut = dw("Début exécution *", "d_debut", "d_debut", date.today())
+            d_fin = dw("Fin contrat *", "d_fin", "d_fin", date.today() + timedelta(days=365))
         with c3:
-            d_pratique = st.date_input("Début pratique employeur", value=as_date(dget("d_pratique", None), date.today()), key=fg("d_pratique"))
-            duree_h = st.number_input("Heures / semaine", 1, 48, 35, key=fg("duree_h"))
-            duree_min = st.number_input("Minutes", 0, 59, 0, key=fg("duree_min"))
+            d_pratique = dw("Début pratique employeur", "d_pratique", "d_pratique", date.today())
+            duree_h = nw("Heures / semaine", "duree_h", 35, min_value=1, max_value=48)
+            duree_min = nw("Minutes", "duree_min", 0, min_value=0, max_value=59)
 
         st.subheader("Rémunération (calcul auto)")
-        smic_val = st.number_input(
+        smic_val = nw(
             "SMIC mensuel brut (€)",
+            "smic_val",
+            float(SMIC["smic"]["mensuel_brut"]),
             min_value=1000.0,
             max_value=3000.0,
-            value=float(SMIC["smic"]["mensuel_brut"]),
             step=0.01,
-            key=fg("smic_val"),
         )
 
         grille = None
@@ -808,7 +916,7 @@ def main():
                     date_fin=as_date(d_fin),
                     use_hcr=bool(use_hcr) or is_idcc_hcr(emp_idcc),
                     idcc=emp_idcc,
-                    annee_depart=annee_depart,
+                    annee_depart=int(annee_depart or 1),
                     smic_override=smic_val,
                 )
             except Exception as e:
@@ -861,16 +969,15 @@ def main():
             keys = [k for k, _ in opts]
             cur = st.session_state.get("formation_key") or DEFAULT_FORM_KEY
             try:
-                idx = keys.index(cur)
+                cur_lab = labels[keys.index(cur)]
             except ValueError:
-                idx = 0
+                cur_lab = labels[0] if labels else ""
             choice_tab = st.selectbox(
                 "Formation préparée *",
                 options=labels,
-                index=idx,
-                key=fg("formation_select_tab"),
+                key=_seed("formation_select_tab", cur_lab),
             )
-            sel_key = keys[labels.index(choice_tab)]
+            sel_key = keys[labels.index(choice_tab)] if choice_tab in labels else cur
             if sel_key != st.session_state.get("formation_key"):
                 st.session_state["formation_key"] = sel_key
                 f = FORMS[sel_key]
@@ -882,63 +989,50 @@ def main():
                     "diplome_code_type": f.get("code_type", ""),
                     "formation_heures": f.get("heures") or 420,
                     "npec_annuel": float(f.get("npec_annuel") or 0),
-                    "opco": f.get("opco") or "AKTO",
                 })
-                apply_demo_to_form(demo)
+                st.session_state["demo"] = demo
+                g = st.session_state.get("form_gen", 0)
+                st.session_state[f"dip_intitule_{g}"] = f.get("intitule", "")
+                st.session_state[f"dip_rncp_{g}"] = f.get("rncp", "")
+                st.session_state[f"dip_code_{g}"] = f.get("code_diplome", "")
+                st.session_state[f"dip_type_{g}"] = f.get("code_type", "")
+                st.session_state[f"form_heures_{g}"] = int(f.get("heures") or 420)
+                st.session_state[f"npec_{g}"] = float(f.get("npec_annuel") or 0)
                 st.rerun()
             fdef = current_formation()
-            dip_intitule = st.text_input(
-                "Intitulé diplôme *",
-                value=str(dget("diplome_intitule", fdef.get("intitule", ""))),
-                key=fg("dip_intitule"),
-            )
-            dip_rncp = st.text_input(
-                "RNCP *",
-                value=str(dget("diplome_rncp", fdef.get("rncp", ""))),
-                key=fg("dip_rncp"),
-            )
-            dip_code = st.text_input(
-                "Code diplôme *",
-                value=str(dget("diplome_code", fdef.get("code_diplome", ""))),
-                key=fg("dip_code"),
-            )
+            dip_intitule = tw("Intitulé diplôme *", "dip_intitule", "diplome_intitule", fdef.get("intitule", ""))
+            dip_rncp = tw("RNCP *", "dip_rncp", "diplome_rncp", fdef.get("rncp", ""))
+            dip_code = tw("Code diplôme *", "dip_code", "diplome_code", fdef.get("code_diplome", ""))
             _ct = _code_options("code_type_diplome")
-            dip_type = st.selectbox(
+            dip_type = sw(
                 "Code type diplôme (CERFA)",
+                "dip_type",
                 _ct,
-                index=_sel_index(_ct, dget("diplome_code_type", fdef.get("code_type", "38"))),
+                "diplome_code_type",
+                fdef.get("code_type", "38"),
                 format_func=lambda x: _code_label("code_type_diplome", x),
-                key=fg("dip_type"),
             )
         with f2:
-            form_heures = st.number_input(
+            form_heures = nw(
                 "Heures formation",
-                0,
-                5000,
+                "form_heures",
                 int(dget("formation_heures", fdef.get("heures") or 420) or 420),
-                key=fg("form_heures"),
+                min_value=0,
+                max_value=5000,
             )
-            form_distance = st.number_input("Dont à distance", 0, 5000, 0, key=fg("form_distance"))
-            d_cfa = st.date_input("Début formation CFA *", value=as_date(dget("d_cfa", None), date.today()), key=fg("d_cfa"))
-            d_exam = st.date_input(
-                "Fin examens *",
-                value=as_date(dget("d_exam", None), date.today() + timedelta(days=360)),
-                key=fg("d_exam"),
-            )
-            npec = st.number_input(
+            form_distance = nw("Dont à distance", "form_distance", 0, min_value=0, max_value=5000)
+            d_cfa = dw("Début formation CFA *", "d_cfa", "d_cfa", date.today())
+            d_exam = dw("Fin examens *", "d_exam", "d_exam", date.today() + timedelta(days=360))
+            npec = nw(
                 "NPEC annuel (€)",
+                "npec",
+                float(dget("npec_annuel", fdef.get("npec_annuel") or 8094) or 8094),
                 min_value=0.0,
                 max_value=50000.0,
-                value=float(dget("npec_annuel", fdef.get("npec_annuel") or 8094) or 8094),
                 step=1.0,
-                key=fg("npec"),
                 help="Valeur confirmée CFI — prorata auto = (NPEC/365)×jours de contrat",
             )
-            opco = st.text_input(
-                "OPCO",
-                value=str(dget("opco", fdef.get("opco", "AKTO"))),
-                key=fg("opco"),
-            )
+            opco = tw("OPCO", "opco", "opco", fdef.get("opco", "AKTO"))
             if fdef.get("echeance_rncp"):
                 st.caption(f"Échéance RNCP : {fdef['echeance_rncp']} · Niveau {fdef.get('niveau', '')}")
 
@@ -974,156 +1068,155 @@ def main():
         st.markdown(f"**Formation** — {dip_intitule} · RNCP {dip_rncp} · {form_heures} h · NPEC {npec:.0f} € · {opco}")
 
         if errors:
-            st.error("Manquant : " + " · ".join(errors))
+            st.warning("À compléter : " + " · ".join(errors) + " — tu peux quand même générer après correction.")
         else:
-            st.success("Prêt — type contrat 11 et grille rémunération vérifiés.")
+            st.success("Prêt à générer CERFA, convention et mandat.")
 
+        bloquant = (not emp_denom) or (not app_nom) or (not app_prenom) or (d_fin < d_debut)
         gen = st.button(
             "Générer les 3 documents",
             type="primary",
-            disabled=bool(errors) or grille is None,
+            disabled=bloquant,
             use_container_width=True,
             key="btn_gen",
         )
 
-        if gen and grille is not None:
-            dates = data_from_dates(
-                date_naissance=app_dn,
-                date_conclusion=d_concl,
-                date_debut=d_debut,
-                date_fin=d_fin,
-                date_debut_cfa=d_cfa,
-                date_fin_examens=d_exam,
-                date_pratique=d_pratique,
-                maitre_naissance=mai_dn,
-            )
-            data = {
-                **dates,
-                "employeur_denomination": emp_denom.upper(),
-                "employeur_siret": siret_clean,
-                "employeur_type": emp_type,
-                "employeur_specifique": emp_spec,
-                "employeur_num_voie": emp_num,
-                "employeur_voie": emp_voie,
-                "employeur_complement": emp_comp,
-                "employeur_cp": emp_cp,
-                "employeur_commune": emp_ville,
-                "employeur_ape": emp_ape,
-                "employeur_effectif": emp_effectif,
-                "employeur_tel": emp_tel,
-                "employeur_mail": emp_mail,
-                "employeur_idcc": emp_idcc,
-                "employeur_adresse": f"{emp_num} {emp_voie}, {emp_cp} {emp_ville}".strip(", "),
-                "employeur_representant": emp_rep,
-                "apprenti_nom": app_nom.upper(),
-                "apprenti_prenom": app_prenom,
-                "apprenti_nir": re.sub(r"\D", "", app_nir)[:13],
-                "apprenti_sexe": app_sexe,
-                "apprenti_dn": app_dn,
-                "apprenti_dept_naissance": app_dept,
-                "apprenti_commune_naissance": app_ville_n,
-                "apprenti_nationalite": app_nat,
-                "apprenti_regime_social": app_regime,
-                "apprenti_num_voie": app_num,
-                "apprenti_voie": app_voie,
-                "apprenti_cp": app_cp,
-                "apprenti_commune": app_ville,
-                "apprenti_tel": app_tel,
-                "apprenti_mail": app_mail,
-                "apprenti_situation_avant": app_sit,
-                "apprenti_dernier_diplome": app_dip,
-                "apprenti_diplome_eleve": app_dip,
-                "apprenti_derniere_classe": app_classe,
-                "apprenti_intitule_diplome": app_intitule_dip,
-                "apprenti_rqth": app_rqth,
-                "apprenti_nom_complet": f"{app_prenom} {app_nom.upper()}",
-                "rep_nom": rep_nom,
-                "rep_num_voie": rep_num,
-                "rep_voie": rep_voie,
-                "rep_cp": rep_cp,
-                "rep_commune": rep_ville,
-                "rep_mail": rep_mail,
-                "maitre_nom": mai_nom.upper(),
-                "maitre_prenom": mai_prenom,
-                "maitre_mail": mai_mail,
-                "maitre_emploi": mai_emploi,
-                "maitre_diplome": mai_diplome,
-                "maitre_niveau_diplome": mai_niveau,
-                "contrat_type": type_contrat,
-                "contrat_derogation": derog,
-                "contrat_duree_h": str(duree_h),
-                "contrat_duree_min": f"{int(duree_min):02d}",
-                "machines_dangereuses": False,
-                "diplome_intitule": dip_intitule,
-                "diplome_rncp": dip_rncp,
-                "diplome_code": dip_code,
-                "diplome_code_type": dip_type,
-                "formation_heures": form_heures,
-                "formation_heures_distance": form_distance,
-                "formation_debut": d_cfa,
-                "formation_fin": d_exam,
-                "contrat_debut": d_debut,
-                "contrat_fin": d_fin,
-                "npec_annuel": npec,
-                "opco": opco,
-                "date_signature": d_concl.strftime("%d/%m/%Y"),
-                "fait_a": "Marseille",
-            }
-
-            slug = f"{app_nom.upper()}_{app_prenom}".replace(" ", "_")
-            out_dir = GENERATED_DIR / slug
-            out_dir.mkdir(parents=True, exist_ok=True)
-            OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
-
-            try:
-                cerfa_path = generate_cerfa(data, grille, out_dir / f"CERFA_{slug}.pdf")
-                conv_path = generate_convention(data, out_dir / f"CONVENTION_{slug}.docx")
-                mandat_path = generate_mandat(data, out_dir / f"MANDAT_{slug}.docx")
-
-                # Copies accessibles dans l'explorateur de fichiers Grok
-                pub = {
-                    "cerfa": OUTPUTS_DIR / cerfa_path.name,
-                    "convention": OUTPUTS_DIR / conv_path.name,
-                    "mandat": OUTPUTS_DIR / mandat_path.name,
+        if gen:
+            if grille is None:
+                st.error("Rémunération non calculée — vérifie les dates (onglet 4).")
+            else:
+                dates = data_from_dates(
+                    date_naissance=app_dn,
+                    date_conclusion=d_concl,
+                    date_debut=d_debut,
+                    date_fin=d_fin,
+                    date_debut_cfa=d_cfa,
+                    date_fin_examens=d_exam,
+                    date_pratique=d_pratique,
+                    maitre_naissance=mai_dn,
+                )
+                data = {
+                    **dates,
+                    "employeur_denomination": emp_denom.upper(),
+                    "employeur_siret": siret_clean,
+                    "employeur_type": emp_type,
+                    "employeur_specifique": emp_spec,
+                    "employeur_num_voie": emp_num,
+                    "employeur_voie": emp_voie,
+                    "employeur_complement": emp_comp,
+                    "employeur_cp": emp_cp,
+                    "employeur_commune": emp_ville,
+                    "employeur_ape": emp_ape,
+                    "employeur_effectif": emp_effectif,
+                    "employeur_tel": emp_tel,
+                    "employeur_mail": emp_mail,
+                    "employeur_idcc": emp_idcc,
+                    "employeur_adresse": f"{emp_num} {emp_voie}, {emp_cp} {emp_ville}".strip(", "),
+                    "employeur_representant": emp_rep,
+                    "apprenti_nom": app_nom.upper(),
+                    "apprenti_prenom": app_prenom,
+                    "apprenti_nir": re.sub(r"\D", "", app_nir)[:13],
+                    "apprenti_sexe": app_sexe,
+                    "apprenti_dn": app_dn,
+                    "apprenti_dept_naissance": (re.sub(r"\D", "", str(app_dept or ""))[-2:] or str(app_dept or "")),
+                    "apprenti_commune_naissance": app_ville_n,
+                    "apprenti_nationalite": app_nat,
+                    "apprenti_regime_social": app_regime,
+                    "apprenti_num_voie": app_num,
+                    "apprenti_voie": app_voie,
+                    "apprenti_cp": app_cp,
+                    "apprenti_commune": app_ville,
+                    "apprenti_tel": app_tel,
+                    "apprenti_mail": app_mail,
+                    "apprenti_situation_avant": app_sit,
+                    "apprenti_dernier_diplome": app_dip,
+                    "apprenti_diplome_eleve": app_dip,
+                    "apprenti_derniere_classe": app_classe,
+                    "apprenti_intitule_diplome": app_intitule_dip,
+                    "apprenti_rqth": app_rqth,
+                    "apprenti_nom_complet": f"{app_prenom} {app_nom.upper()}",
+                    "rep_nom": rep_nom,
+                    "rep_num_voie": rep_num,
+                    "rep_voie": rep_voie,
+                    "rep_cp": rep_cp,
+                    "rep_commune": rep_ville,
+                    "rep_mail": rep_mail,
+                    "maitre_nom": (mai_nom or "").upper(),
+                    "maitre_prenom": mai_prenom,
+                    "maitre_mail": mai_mail,
+                    "maitre_emploi": mai_emploi,
+                    "maitre_diplome": mai_diplome,
+                    "maitre_niveau_diplome": mai_niveau,
+                    "contrat_type": type_contrat,
+                    "contrat_derogation": derog,
+                    "contrat_duree_h": str(int(duree_h)),
+                    "contrat_duree_min": f"{int(duree_min):02d}",
+                    "machines_dangereuses": False,
+                    "diplome_intitule": dip_intitule,
+                    "diplome_rncp": dip_rncp,
+                    "diplome_code": dip_code,
+                    "diplome_code_type": dip_type,
+                    "formation_heures": form_heures,
+                    "formation_heures_distance": form_distance,
+                    "formation_debut": d_cfa,
+                    "formation_fin": d_exam,
+                    "contrat_debut": d_debut,
+                    "contrat_fin": d_fin,
+                    "npec_annuel": npec,
+                    "opco": opco,
+                    "date_signature": d_concl.strftime("%d/%m/%Y"),
+                    "fait_a": "Marseille",
                 }
-                shutil.copy2(cerfa_path, pub["cerfa"])
-                shutil.copy2(conv_path, pub["convention"])
-                shutil.copy2(mandat_path, pub["mandat"])
 
-                # Aperçu page 2
-                import fitz
+                slug = f"{app_nom.upper()}_{app_prenom}".replace(" ", "_")
+                out_dir = GENERATED_DIR / slug
+                out_dir.mkdir(parents=True, exist_ok=True)
+                OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 
-                doc = fitz.open(cerfa_path)
-                preview_path = None
-                if len(doc) > 1:
-                    pix = doc[1].get_pixmap(matrix=fitz.Matrix(1.35, 1.35))
-                    preview_path = out_dir / "preview_page2.png"
-                    pix.save(preview_path)
-                    shutil.copy2(preview_path, OUTPUTS_DIR / f"APERCU_CERFA_p2_{slug}.png")
-                doc.close()
+                try:
+                    cerfa_path = generate_cerfa(data, grille, out_dir / f"CERFA_{slug}.pdf")
+                    conv_path = generate_convention(data, out_dir / f"CONVENTION_{slug}.docx")
+                    mandat_path = generate_mandat(data, out_dir / f"MANDAT_{slug}.docx")
 
-                st.session_state["last_files"] = {
-                    "cerfa": str(pub["cerfa"]),
-                    "convention": str(pub["convention"]),
-                    "mandat": str(pub["mandat"]),
-                    "preview": str(preview_path) if preview_path else "",
-                    "slug": slug,
-                }
-                st.success(f"Documents générés et copiés dans **outputs/** ({slug})")
-            except Exception as e:
-                st.exception(e)
+                    pub = {
+                        "cerfa": OUTPUTS_DIR / cerfa_path.name,
+                        "convention": OUTPUTS_DIR / conv_path.name,
+                        "mandat": OUTPUTS_DIR / mandat_path.name,
+                    }
+                    shutil.copy2(cerfa_path, pub["cerfa"])
+                    shutil.copy2(conv_path, pub["convention"])
+                    shutil.copy2(mandat_path, pub["mandat"])
 
-        # Affiche toujours les derniers fichiers (persiste après interaction)
+                    import fitz
+
+                    doc = fitz.open(cerfa_path)
+                    preview_path = None
+                    if len(doc) > 1:
+                        pix = doc[1].get_pixmap(matrix=fitz.Matrix(1.35, 1.35))
+                        preview_path = out_dir / "preview_page2.png"
+                        pix.save(preview_path)
+                        shutil.copy2(preview_path, OUTPUTS_DIR / f"APERCU_CERFA_p2_{slug}.png")
+                    doc.close()
+
+                    st.session_state["last_files"] = {
+                        "cerfa": str(pub["cerfa"]),
+                        "convention": str(pub["convention"]),
+                        "mandat": str(pub["mandat"]),
+                        "preview": str(preview_path) if preview_path else "",
+                        "slug": slug,
+                    }
+                    st.success(f"Documents générés ({slug})")
+                    st.rerun()
+                except Exception as e:
+                    st.exception(e)
+
         last = st.session_state.get("last_files")
         if last:
             render_downloads(last)
             prev = last.get("preview") or ""
             if prev and Path(prev).exists():
                 st.image(prev, caption="CERFA page 2 — Contrat & Rémunération", use_container_width=True)
-            st.caption(
-                "Fichiers aussi disponibles dans le panneau **Fichiers** → dossier **outputs** "
-                f"({Path(last['cerfa']).name}, …)"
-            )
+
 
 
 if __name__ == "__main__":
