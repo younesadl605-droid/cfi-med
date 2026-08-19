@@ -28,7 +28,7 @@ from app.extract import (
 from app.fill_cerfa import data_from_dates, generate_cerfa
 from app.remuneration import calculer_remuneration, is_idcc_hcr
 
-APP_VERSION = "2026-08-19-v8"
+APP_VERSION = "2026-08-19-v8.1"
 
 st.set_page_config(
     page_title="CFI Méditerranée — Documents apprentissage",
@@ -291,12 +291,18 @@ def fg(base: str) -> str:
     return f"{base}_{st.session_state.get('form_gen', 0)}"
 
 
-def _seed(base: str, value) -> str:
+def _seed(base: str, value, options=None) -> str:
     """Initialise session_state une seule fois — les saisies manuelles ne sont plus écrasées."""
     k = fg(base)
-    if k not in st.session_state:
+    cur = st.session_state.get(k, _MISSING)
+    if cur is _MISSING:
         st.session_state[k] = value
+    elif options is not None and cur not in options:
+        st.session_state[k] = value if value in options else (options[0] if options else value)
     return k
+
+
+_MISSING = object()
 
 
 def tw(label: str, base: str, demo_key: str | None = None, default: str = "", **kw):
@@ -309,6 +315,7 @@ def tw(label: str, base: str, demo_key: str | None = None, default: str = "", **
 
 
 def sw(label: str, base: str, options: list, demo_key: str | None = None, default: str = "", format_func=None, **kw):
+    options = list(options or [])
     raw = dget(demo_key, default) if demo_key else default
     if options and isinstance(options[0], int):
         try:
@@ -321,11 +328,21 @@ def sw(label: str, base: str, options: list, demo_key: str | None = None, defaul
             raw = default if default in options else (options[0] if options else "")
     if raw not in options and options:
         raw = options[0]
+
+    def _fmt(x):
+        if format_func:
+            try:
+                out = format_func(x)
+            except Exception:
+                out = x
+            return "" if out is None else str(out)
+        return str(x) if x != "" else "—"
+
     return st.selectbox(
         label,
         options,
-        key=_seed(base, raw),
-        format_func=format_func or (lambda x: x),
+        key=_seed(base, raw, options),
+        format_func=_fmt,
         **kw,
     )
 
@@ -878,13 +895,16 @@ def main():
                 "",
                 format_func=lambda x: _code_label("type_derogation", x),
             )
-            annee_depart = sw(
-                "Année départ rémunération",
-                "annee_depart",
-                [1, 2, 3],
-                None,
-                1,
-                help="2 si réduction de durée (ex. CAP en 1 an)",
+            annee_depart = int(
+                sw(
+                    "Année départ rémunération",
+                    "annee_depart",
+                    ["1", "2", "3"],
+                    None,
+                    "1",
+                    format_func=lambda x: f"{x}ᵉ année",
+                    help="2 si réduction de durée (ex. CAP en 1 an)",
+                )
             )
         with c2:
             d_concl = dw("Conclusion *", "d_concl", "d_concl", date.today())
