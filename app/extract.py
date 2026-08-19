@@ -136,6 +136,12 @@ def _is_skip(val: str) -> bool:
         return True
     if v.startswith("non communiqué") or v.startswith("non communique"):
         return True
+    if v.startswith("non renseign") or v.startswith("non précisé") or v.startswith("non precise"):
+        return True
+    if v.startswith("à corriger") or v.startswith("a corriger"):
+        return True
+    if v.startswith("à confirmer") or v.startswith("a confirmer"):
+        return True
     if v in {"à communiquer", "a communiquer", "à préciser", "a preciser"}:
         return True
     if "champ entièrement vide" in v or "champ vide sur le" in v:
@@ -459,7 +465,9 @@ def _get(pairs: dict[str, str], *keys: str) -> str:
                 continue
             if not pk.startswith(k):
                 continue
-            if re.search(r"\b(dernier|précédent|precedent|antérieur|anterieur)\b", pk):
+            if re.search(r"\b(dernier|précédent|precedent|antérieur|anterieur)\b", pk) and not re.search(
+                r"\b(dernier|précédent|precedent|antérieur|anterieur)\b", k
+            ):
                 continue
             if not _is_skip(pv):
                 return pv.strip()
@@ -560,13 +568,26 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
     text = html.unescape(text.replace("\u00a0", " "))
     out: dict[str, Any] = {"_source": "fiche_recap", "_warnings": []}
     sections = _split_sections(text)
+    emp_pairs = _label_value_pairs(sections.get("employeur", ""))
+    app_pairs = _label_value_pairs(sections.get("apprenti", ""))
+    mai_pairs = _label_value_pairs(sections.get("maitre", ""))
+    ctr_pairs = _label_value_pairs(sections.get("contrat", ""))
+    form_pairs = _label_value_pairs(sections.get("formation", ""))
+    par_pairs = _label_value_pairs(sections.get("parcours", ""))
+    # Si une section est vide (mise en forme atypique), repli sur le document entier
     all_pairs = _label_value_pairs(text)
-    emp_pairs = {**all_pairs, **_label_value_pairs(sections.get("employeur", ""))}
-    app_pairs = {**all_pairs, **_label_value_pairs(sections.get("apprenti", ""))}
-    mai_pairs = {**all_pairs, **_label_value_pairs(sections.get("maitre", ""))}
-    ctr_pairs = {**all_pairs, **_label_value_pairs(sections.get("contrat", ""))}
-    form_pairs = {**all_pairs, **_label_value_pairs(sections.get("formation", ""))}
-    par_pairs = {**all_pairs, **_label_value_pairs(sections.get("parcours", ""))}
+    if len(emp_pairs) < 3:
+        emp_pairs = {**all_pairs, **emp_pairs}
+    if len(app_pairs) < 3:
+        app_pairs = {**all_pairs, **app_pairs}
+    if len(mai_pairs) < 2:
+        mai_pairs = {**all_pairs, **mai_pairs}
+    if len(ctr_pairs) < 2:
+        ctr_pairs = {**all_pairs, **ctr_pairs}
+    if len(form_pairs) < 2:
+        form_pairs = {**all_pairs, **form_pairs}
+    if len(par_pairs) < 2:
+        par_pairs = {**all_pairs, **par_pairs}
 
     # ── Employeur ──
     denom = _get(emp_pairs, "raison sociale")
@@ -609,10 +630,18 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             out["employeur_idcc"] = m.group(1)
     opco = _get(emp_pairs, "opco")
     if opco and not _is_skip(opco):
-        if re.search(r"commerce", opco, re.I):
+        if re.search(r"\bafdas\b", opco, re.I):
+            out["opco"] = "AFDAS"
+        elif re.search(r"opcommerce|opco[\s\-]*commerce", opco, re.I):
             out["opco"] = "OPCOMMERCE"
-        elif re.search(r"\bakto\b", opco, re.I):
+        elif re.search(r"\bakto\b", opco, re.I) and not re.search(
+            r"non d['’ ]?akto|pas akto|et non", opco, re.I
+        ):
             out["opco"] = "AKTO"
+        else:
+            first = re.split(r"\s*[—–,\-]", opco, maxsplit=1)[0].strip()
+            if first and len(first) < 40:
+                out["opco"] = first.upper() if first.isalpha() else first
     rep = _get(
         emp_pairs,
         "nom + qualité du représentant",
@@ -686,7 +715,7 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
         out["apprenti_commune_naissance"] = commune
         m = re.search(r"[Dd][ée]partement de naissance\s*:\s*(\d{2,3})", lieu)
         if m:
-            out["apprenti_dept_naissance"] = m.group(1)
+            out["apprenti_dept_naissance"] = m.group(1)[-2:]
         elif re.search(r"pakistan|alg[ée]rie|maroc|tunisie|étranger|hors\s*ue", lieu, re.I):
             out["apprenti_dept_naissance"] = "99"
 
@@ -771,14 +800,13 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
         m = re.search(r"[Cc]ode\s*(\d{2})\b", dip) or re.search(r"\b(\d{2})\b", dip)
         if m:
             out["apprenti_dernier_diplome"] = m.group(1)
+    dip2 = _get(par_pairs, "diplôme ou titre le plus élevé obtenu", "diplome ou titre le plus eleve")
+    if dip2:
+        m = re.search(r"[Cc]ode\s*(\d{2})\b", dip2) or re.search(r"\b(\d{2})\b", dip2)
+        if m:
             out["apprenti_diplome_eleve"] = m.group(1)
-    if not out.get("apprenti_dernier_diplome"):
-        dip2 = _get(par_pairs, "diplôme ou titre le plus élevé obtenu", "diplome ou titre le plus eleve")
-        if dip2:
-            m = re.search(r"[Cc]ode\s*(\d{2})\b", dip2) or re.search(r"\b(\d{2})\b", dip2)
-            if m:
-                out["apprenti_dernier_diplome"] = m.group(1)
-                out["apprenti_diplome_eleve"] = m.group(1)
+    if not out.get("apprenti_diplome_eleve") and out.get("apprenti_dernier_diplome"):
+        out["apprenti_diplome_eleve"] = out["apprenti_dernier_diplome"]
 
     classe = _get(par_pairs, "dernière classe / année suivie", "derniere classe")
     if classe:
@@ -789,7 +817,8 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
     inti_dip = _get(par_pairs, "intitulé précis du dernier diplôme", "intitule precis du dernier")
     if inti_dip and not _is_skip(inti_dip):
         m = re.search(r"[«\"]([^»\"]+)[»\"]", inti_dip)
-        out["apprenti_intitule_diplome"] = m.group(1).strip() if m else inti_dip[:80]
+        val = m.group(1).strip() if m else re.split(r"\s*[—–]\s*", inti_dip)[0].strip()
+        out["apprenti_intitule_diplome"] = val[:80]
     elif out.get("apprenti_dernier_diplome") == "13":
         out["apprenti_intitule_diplome"] = "Aucun diplôme ni titre préparé"
 
@@ -829,7 +858,12 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
         if d:
             out["maitre_dn"] = d
     memp = _get(mai_pairs, "emploi occupé", "emploi occupe")
-    if memp and not _is_skip(memp) and not re.search(r"communiqu", memp, re.I):
+    if (
+        memp
+        and not _is_skip(memp)
+        and not re.search(r"communiqu|à corriger|a corriger", memp, re.I)
+        and not re.match(r"^\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}", memp.strip())
+    ):
         out["maitre_emploi"] = _strip_warn(memp)
     mdip = _get(mai_pairs, "diplôme ou titre le plus élevé obtenu", "diplôme / niveau", "diplome / niveau")
     if mdip and not _is_skip(mdip) and not re.search(r"communiqu", mdip, re.I):
@@ -847,16 +881,20 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             emails = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", mmail)
             if emails:
                 out["maitre_mail"] = emails[0]
-    # Ne PAS copier le mail employeur si le maître est inconnu
-    if not out.get("maitre_mail") and out.get("employeur_mail") and out.get("maitre_nom"):
-        out["maitre_mail"] = out["employeur_mail"]
+    # pas de copie auto du mail employeur (souvent faux si maître incomplet)
     if not out.get("maitre_nom"):
         out.setdefault("_warnings", []).append(
             "Maître d'apprentissage non renseigné sur la fiche — à saisir manuellement (onglet 3)."
         )
 
     # ── Contrat ──
-    tc = _get(ctr_pairs, "type de contrat (code cerfa)", "type de contrat")
+    tc = _get(
+        ctr_pairs,
+        "type de contrat ou d'avenant (code cerfa)",
+        "type de contrat ou d'avenant",
+        "type de contrat (code cerfa)",
+        "type de contrat",
+    )
     if tc:
         m = re.search(r"\b(\d{2})\b", tc)
         if m:
@@ -1069,34 +1107,44 @@ def extract_pdf_text(pdf_path: Path | str) -> str:
 
 
 def extract_docx_text(docx_path: Path | str) -> str:
-    """Texte DOCX en conservant tableaux (label / valeur) et paragraphes."""
+    """Texte DOCX dans l'ordre du document (paragraphes ET tableaux intercalés)."""
     path = Path(docx_path)
-    lines: list[str] = []
     try:
         from docx import Document
+        from docx.oxml.ns import qn
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
 
         doc = Document(str(path))
-        for p in doc.paragraphs:
-            t = html.unescape((p.text or "").replace("\u00a0", " ")).strip()
+        lines: list[str] = []
+
+        def _add(t: str) -> None:
+            t = html.unescape((t or "").replace("\u00a0", " ")).strip()
             if t:
                 lines.append(t)
-        for table in doc.tables:
+
+        def _table_lines(table: Table) -> None:
             for row in table.rows:
                 cells = [html.unescape((c.text or "").replace("\u00a0", " ")).strip() for c in row.cells]
                 cells = [c for c in cells if c]
                 if not cells:
                     continue
                 if len(cells) == 1:
-                    lines.append(cells[0])
+                    _add(cells[0])
                 else:
-                    # 1re cellule = label, reste = valeur (tableaux CFI)
-                    lines.append(cells[0])
-                    lines.append(" ".join(cells[1:]))
+                    _add(cells[0])
+                    _add(" ".join(cells[1:]))
+
+        body = doc.element.body
+        for child in body.iterchildren():
+            if child.tag == qn("w:p"):
+                _add(Paragraph(child, doc).text)
+            elif child.tag == qn("w:tbl"):
+                _table_lines(Table(child, doc))
         if lines:
             return "\n".join(lines)
     except Exception:
         pass
-    # Repli XML brut
     import zipfile
 
     with zipfile.ZipFile(path) as z:
@@ -1106,6 +1154,7 @@ def extract_docx_text(docx_path: Path | str) -> str:
     xml = re.sub(r"</w:p>", "\n", xml)
     texts = [html.unescape(t) for t in re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml)]
     return "\n".join(t.strip() for t in texts if t.strip())
+
 
 
 
@@ -1248,22 +1297,6 @@ def to_form_demo(data: dict[str, Any]) -> dict[str, Any]:
                 demo[mk] = m
             if t and not demo.get(tk):
                 demo[tk] = t
-    if not demo.get("employeur_representant") and demo.get("maitre_nom"):
-        if not _is_skip(str(demo.get("maitre_nom"))) and len(str(demo.get("maitre_nom"))) > 1:
-            demo["employeur_representant"] = f"{demo.get('maitre_prenom', '')} {demo.get('maitre_nom', '')}".strip()
-    # Detect formation from RNCP / intitulé
-    rncp = re.sub(r"\D", "", str(demo.get("diplome_rncp") or ""))
-    inti = (demo.get("diplome_intitule") or "").lower()
-    if rncp == "38430" or ("cap cuisine" in inti and "pâtiss" not in inti):
-        demo["formation_key"] = "cap_cuisine"
-    elif rncp == "37859" or "commis" in inti:
-        demo["formation_key"] = "tfp_commis_cuisine"
-    elif rncp == "38765" or "pâtiss" in inti or "patiss" in inti:
-        demo["formation_key"] = "cap_patisserie"
-    elif rncp == "37860" or "serveur" in inti:
-        demo["formation_key"] = "tfp_serveur"
-    elif rncp == "37910" or "bac pro" in inti:
-        demo["formation_key"] = "bac_pro_cuisine"
     # formation_heures en int pour number_input
     if "formation_heures" in demo:
         try:
