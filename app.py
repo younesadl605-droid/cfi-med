@@ -28,7 +28,7 @@ from app.extract import (
 from app.fill_cerfa import data_from_dates, generate_cerfa
 from app.remuneration import calculer_remuneration, is_idcc_hcr
 
-APP_VERSION = "2026-08-19-v8.1"
+APP_VERSION = "2026-08-19-v9"
 
 st.set_page_config(
     page_title="CFI Méditerranée — Documents apprentissage",
@@ -50,6 +50,54 @@ def current_formation() -> dict:
     if key not in FORMS:
         key = DEFAULT_FORM_KEY
     return FORMS.get(key, {})
+
+
+def _formation_lists() -> tuple[list[str], list[str]]:
+    opts = formation_options()
+    return [lab for _, lab in opts], [k for k, _ in opts]
+
+
+def apply_formation_fields(key: str) -> None:
+    """Met à jour UNIQUEMENT la rubrique Formation (RNCP, codes, NPEC, heures)."""
+    if key not in FORMS:
+        return
+    f = FORMS[key]
+    st.session_state["formation_key"] = key
+    demo = dict(st.session_state.get("demo") or {})
+    demo["formation_key"] = key
+    demo["diplome_intitule"] = f.get("intitule") or ""
+    demo["diplome_rncp"] = str(f.get("rncp") or "")
+    demo["diplome_code"] = str(f.get("code_diplome") or "")
+    demo["diplome_code_type"] = str(f.get("code_type") or "")
+    demo["formation_heures"] = int(f.get("heures") or 420)
+    demo["npec_annuel"] = float(f.get("npec_annuel") or 0)
+    st.session_state["demo"] = demo
+    g = int(st.session_state.get("form_gen") or 0)
+    st.session_state[f"dip_intitule_{g}"] = demo["diplome_intitule"]
+    st.session_state[f"dip_rncp_{g}"] = demo["diplome_rncp"]
+    st.session_state[f"dip_code_{g}"] = demo["diplome_code"]
+    st.session_state[f"dip_type_{g}"] = demo["diplome_code_type"]
+    st.session_state[f"form_heures_{g}"] = demo["formation_heures"]
+    st.session_state[f"npec_{g}"] = demo["npec_annuel"]
+    labels, keys = _formation_lists()
+    if key in keys:
+        lab = labels[keys.index(key)]
+        st.session_state["formation_select_sidebar"] = lab
+        st.session_state[f"formation_select_tab_{g}"] = lab
+
+
+def _on_formation_sidebar() -> None:
+    labels, keys = _formation_lists()
+    choice = st.session_state.get("formation_select_sidebar")
+    if choice in labels:
+        apply_formation_fields(keys[labels.index(choice)])
+
+
+def _on_formation_tab() -> None:
+    labels, keys = _formation_lists()
+    choice = st.session_state.get(fg("formation_select_tab"))
+    if choice in labels:
+        apply_formation_fields(keys[labels.index(choice)])
 
 
 def formation_options() -> list[tuple[str, str]]:
@@ -279,7 +327,7 @@ def apply_demo_to_form(demo: dict) -> None:
     # Nettoie d'anciennes clés widget (avec ou sans suffixe _N)
     extra_keys = {"formation_select_sidebar"}
     for k in list(st.session_state.keys()):
-        if k in extra_keys:
+        if k in extra_keys or str(k).startswith("formation_select"):
             del st.session_state[k]
             continue
         if k in WIDGET_KEYS.values() or any(k.startswith(f"{base}_") and k[len(base)+1:].isdigit() for base in WIDGET_KEYS.values()):
@@ -474,47 +522,21 @@ def main():
         st.markdown(f"**SMIC** {SMIC['smic']['mensuel_brut']:.2f} €")
         st.markdown(f"**{len(FORMS)} formations** actives (NPEC confirmés)")
         st.divider()
-        # Sélecteur formation (sidebar)
-        opts = formation_options()
-        labels = [lab for _, lab in opts]
-        keys = [k for k, _ in opts]
-        cur = st.session_state.get("formation_key") or DEFAULT_FORM_KEY
-        try:
-            idx = keys.index(cur)
-        except ValueError:
-            idx = 0
-        choice = st.selectbox(
+        # Sélecteur formation (sidebar) — n'écrase que RNCP / codes / NPEC
+        labels, keys = _formation_lists()
+        if "formation_key" not in st.session_state or st.session_state["formation_key"] not in keys:
+            st.session_state["formation_key"] = DEFAULT_FORM_KEY
+        cur = st.session_state["formation_key"]
+        lab = labels[keys.index(cur)] if cur in keys else labels[0]
+        if st.session_state.get("formation_select_sidebar") != lab:
+            st.session_state["formation_select_sidebar"] = lab
+        st.selectbox(
             "Formation / diplôme",
             options=labels,
-            index=idx,
             key="formation_select_sidebar",
-            help="Met à jour RNCP, code diplôme et NPEC dans l'onglet Formation",
+            on_change=_on_formation_sidebar,
+            help="Met à jour uniquement l’onglet Formation : RNCP, code diplôme, type CERFA, NPEC.",
         )
-        new_key = keys[labels.index(choice)]
-        if new_key != st.session_state.get("formation_key"):
-            st.session_state["formation_key"] = new_key
-            f = FORMS[new_key]
-            demo = dict(st.session_state.get("demo") or {})
-            demo.update({
-                "diplome_intitule": f.get("intitule", ""),
-                "diplome_rncp": f.get("rncp", ""),
-                "diplome_code": f.get("code_diplome", ""),
-                "diplome_code_type": f.get("code_type", ""),
-                "formation_heures": f.get("heures") or 420,
-                "npec_annuel": float(f.get("npec_annuel") or 0),
-                "opco": f.get("opco") or demo.get("opco") or "AKTO",
-            })
-            st.session_state["demo"] = demo
-            g = st.session_state.get("form_gen", 0)
-            st.session_state[f"dip_intitule_{g}"] = f.get("intitule", "")
-            st.session_state[f"dip_rncp_{g}"] = f.get("rncp", "")
-            st.session_state[f"dip_code_{g}"] = f.get("code_diplome", "")
-            st.session_state[f"dip_type_{g}"] = f.get("code_type", "")
-            st.session_state[f"form_heures_{g}"] = int(f.get("heures") or 420)
-            st.session_state[f"npec_{g}"] = float(f.get("npec_annuel") or 0)
-            if not demo.get("opco"):
-                st.session_state[f"opco_{g}"] = f.get("opco") or "AKTO"
-            st.rerun()
         fcur = current_formation()
         st.caption(
             f"NPEC **{fcur.get('npec_annuel', 0):,} €**/an · code **{fcur.get('code_diplome', '')}**"
@@ -571,7 +593,7 @@ def main():
     # ── 0 Import documents ──────────────────────────────────────────────
     with tabs[0]:
         st.subheader("Téléverser les documents du dossier")
-        st.caption(f"Moteur d’import v8 · build {APP_VERSION} · gen {st.session_state.get('form_gen', 0)}")
+        st.caption(f"Moteur d’import v9 · build {APP_VERSION} · gen {st.session_state.get('form_gen', 0)}")
         st.markdown(
             """
             Dépose **un ou plusieurs** fichiers :
@@ -983,43 +1005,25 @@ def main():
         st.success(f"**{cfa['nom']}** · UAI {cfa['uai']} · SIRET {cfa['siret']} · {cfa['adresse_ligne']}")
         f1, f2 = st.columns(2)
         with f1:
-            # Sélecteur aussi dans l'onglet (synchro sidebar)
-            opts = formation_options()
-            labels = [lab for _, lab in opts]
-            keys = [k for k, _ in opts]
+            labels, keys = _formation_lists()
             cur = st.session_state.get("formation_key") or DEFAULT_FORM_KEY
-            try:
-                cur_lab = labels[keys.index(cur)]
-            except ValueError:
-                cur_lab = labels[0] if labels else ""
-            choice_tab = st.selectbox(
+            cur_lab = labels[keys.index(cur)] if cur in keys else (labels[0] if labels else "")
+            tab_key = fg("formation_select_tab")
+            if st.session_state.get(tab_key) != cur_lab:
+                st.session_state[tab_key] = cur_lab
+            st.selectbox(
                 "Formation préparée *",
                 options=labels,
-                key=_seed("formation_select_tab", cur_lab),
+                key=tab_key,
+                on_change=_on_formation_tab,
+                help="Change uniquement intitulé, RNCP, code diplôme, type CERFA, heures et NPEC.",
             )
-            sel_key = keys[labels.index(choice_tab)] if choice_tab in labels else cur
-            if sel_key != st.session_state.get("formation_key"):
-                st.session_state["formation_key"] = sel_key
-                f = FORMS[sel_key]
-                demo = dict(st.session_state.get("demo") or {})
-                demo.update({
-                    "diplome_intitule": f.get("intitule", ""),
-                    "diplome_rncp": f.get("rncp", ""),
-                    "diplome_code": f.get("code_diplome", ""),
-                    "diplome_code_type": f.get("code_type", ""),
-                    "formation_heures": f.get("heures") or 420,
-                    "npec_annuel": float(f.get("npec_annuel") or 0),
-                })
-                st.session_state["demo"] = demo
-                g = st.session_state.get("form_gen", 0)
-                st.session_state[f"dip_intitule_{g}"] = f.get("intitule", "")
-                st.session_state[f"dip_rncp_{g}"] = f.get("rncp", "")
-                st.session_state[f"dip_code_{g}"] = f.get("code_diplome", "")
-                st.session_state[f"dip_type_{g}"] = f.get("code_type", "")
-                st.session_state[f"form_heures_{g}"] = int(f.get("heures") or 420)
-                st.session_state[f"npec_{g}"] = float(f.get("npec_annuel") or 0)
-                st.rerun()
             fdef = current_formation()
+            st.info(
+                f"**{fdef.get('label', '')}** · type CERFA **{fdef.get('code_type', '')}** · "
+                f"code **{fdef.get('code_diplome', '')}** · RNCP **{fdef.get('rncp', '')}** · "
+                f"NPEC **{fdef.get('npec_annuel', 0):.0f} €**"
+            )
             dip_intitule = tw("Intitulé diplôme *", "dip_intitule", "diplome_intitule", fdef.get("intitule", ""))
             dip_rncp = tw("RNCP *", "dip_rncp", "diplome_rncp", fdef.get("rncp", ""))
             dip_code = tw("Code diplôme *", "dip_code", "diplome_code", fdef.get("code_diplome", ""))
