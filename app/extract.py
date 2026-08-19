@@ -358,15 +358,32 @@ def _is_known_label(lab: str) -> bool:
 
 
 def _label_value_pairs(text: str) -> dict[str, str]:
-    """Label→valeur (ligne suivante ou même ligne). Fusionne suites coupées."""
-    text = html.unescape(text.replace("\u00a0", " "))
+    """Label→valeur : tableaux Word/Markdown, « label : valeur », ou ligne suivante."""
+    text = html.unescape((text or "").replace("\u00a0", " "))
+    pairs: dict[str, str] = {}
+
+    def _store(lab: str, val: str) -> None:
+        lab_n = _norm_label(lab)
+        val = (val or "").strip()
+        if not lab_n or not val or lab_n.startswith("---"):
+            return
+        if lab_n in pairs and not _is_skip(pairs[lab_n]):
+            return
+        pairs[lab_n] = val
+
+    # Tableaux markdown | label | valeur |
+    for m in re.finditer(r"^\|\s*(.+?)\s*\|\s*(.*?)\s*\|?\s*$", text, re.M):
+        left, right = m.group(1).strip(), m.group(2).strip()
+        left = re.sub(r"\*+", "", left).strip()
+        if right and not re.match(r"^[-:]+$", right):
+            _store(left, right)
+
     raw_lines = [ln.strip() for ln in text.splitlines()]
     raw_lines = [ln for ln in raw_lines if ln]
     lines: list[str] = []
     for ln in raw_lines:
-        # Ne fusionner QUE si la ligne courante est une suite de valeur
-        # (parenthèse, tiret) ET que la ligne précédente n'est PAS un label
-        # (sinon "Courriel" + "email@x.com" ou "Rep légal" + "l'ASE" sont collés).
+        if ln.startswith("|"):
+            continue  # déjà traité
         if (
             lines
             and not re.match(r"^\d+\.\s", ln)
@@ -383,24 +400,33 @@ def _label_value_pairs(text: str) -> dict[str, str]:
         else:
             lines.append(ln)
 
-    pairs: dict[str, str] = {}
     i = 0
     while i < len(lines):
         lab = lines[i]
         if re.match(r"^\d+\.\s+\S", lab):
             i += 1
             continue
-        lab_key = _norm_label(lab)
-        if ":" in lab and not re.match(r"^\d", lab) and _is_known_label(lab):
-            left, right = lab.split(":", 1)
-            if right.strip() and len(left) < 70:
-                pairs[_norm_label(left)] = right.strip()
+        # Tabulation label \t valeur
+        if "\t" in lab:
+            left, right = lab.split("\t", 1)
+            if right.strip():
+                _store(left, right)
                 i += 1
                 continue
+        # Label : valeur (même ligne)
+        if ":" in lab and not re.match(r"^\d", lab):
+            left, right = lab.split(":", 1)
+            if right.strip() and (len(left) < 80) and (
+                _is_known_label(left) or _is_known_label(lab) or len(left.split()) <= 12
+            ):
+                _store(left, right)
+                i += 1
+                continue
+        lab_key = _norm_label(lab)
         if i + 1 < len(lines):
             nxt = lines[i + 1]
             if _is_known_label(lab) and not re.match(r"^\d+\.\s", nxt) and not _is_known_label(nxt):
-                pairs[lab_key] = nxt
+                _store(lab, nxt)
                 i += 2
                 continue
             if (
@@ -415,7 +441,7 @@ def _label_value_pairs(text: str) -> dict[str, str]:
                     or lab.lower().startswith(("n°", "code", "type", "date"))
                 )
             ):
-                pairs[lab_key] = nxt
+                _store(lab, nxt)
                 i += 2
                 continue
         i += 1
@@ -423,12 +449,23 @@ def _label_value_pairs(text: str) -> dict[str, str]:
 
 
 def _get(pairs: dict[str, str], *keys: str) -> str:
+    """Exact d'abord, puis préfixe (sans confondre « intitulé précis » et « … du dernier diplôme »)."""
+    for k in keys:
+        if k in pairs and not _is_skip(pairs[k]):
+            return pairs[k].strip()
     for k in keys:
         for pk, pv in pairs.items():
-            if pk == k or pk.startswith(k):
-                if not _is_skip(pv):
-                    return pv.strip()
+            if pk == k:
+                continue
+            if not pk.startswith(k):
+                continue
+            if re.search(r"\b(dernier|précédent|precedent|antérieur|anterieur)\b", pk):
+                continue
+            if not _is_skip(pv):
+                return pv.strip()
     return ""
+
+
 
 
 # ─── CERFA fillable ───────────────────────────────────────────────────────
@@ -523,12 +560,13 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
     text = html.unescape(text.replace("\u00a0", " "))
     out: dict[str, Any] = {"_source": "fiche_recap", "_warnings": []}
     sections = _split_sections(text)
-    emp_pairs = _label_value_pairs(sections.get("employeur", text))
-    app_pairs = _label_value_pairs(sections.get("apprenti", ""))
-    mai_pairs = _label_value_pairs(sections.get("maitre", ""))
-    ctr_pairs = _label_value_pairs(sections.get("contrat", ""))
-    form_pairs = _label_value_pairs(sections.get("formation", ""))
-    par_pairs = _label_value_pairs(sections.get("parcours", ""))
+    all_pairs = _label_value_pairs(text)
+    emp_pairs = {**all_pairs, **_label_value_pairs(sections.get("employeur", ""))}
+    app_pairs = {**all_pairs, **_label_value_pairs(sections.get("apprenti", ""))}
+    mai_pairs = {**all_pairs, **_label_value_pairs(sections.get("maitre", ""))}
+    ctr_pairs = {**all_pairs, **_label_value_pairs(sections.get("contrat", ""))}
+    form_pairs = {**all_pairs, **_label_value_pairs(sections.get("formation", ""))}
+    par_pairs = {**all_pairs, **_label_value_pairs(sections.get("parcours", ""))}
 
     # ── Employeur ──
     denom = _get(emp_pairs, "raison sociale")
@@ -869,9 +907,6 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
     )
     if inti and not _is_skip(inti):
         out["diplome_intitule"] = re.split(r"\s*[—–]\s*", inti)[0].strip()
-        if "tfp" in inti.lower() or "commis" in inti.lower():
-            out.setdefault("diplome_code_type", "38")
-            out.setdefault("diplome_code", "56X22103")
     code_dip = _get(form_pairs, "code du diplôme", "code du diplome", "code diplôme")
     if code_dip:
         m = re.search(r"([0-9A-Z]{5,10})", code_dip.upper().replace(" ", ""))
@@ -925,36 +960,101 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
             if m and not out.get(mk):
                 out[mk] = m
 
+    apply_formation_catalog(out, text)
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
+def _formations_catalog() -> dict[str, Any]:
+    try:
+        from app.config_loader import cfi_config
+
+        return {k: v for k, v in (cfi_config().get("formations") or {}).items() if v.get("actif", True)}
+    except Exception:
+        return {}
+
+
+_FORMATION_ALIASES: list[tuple[str, list[str]]] = [
+    ("cap_patisserie", ["cap pâtisserie", "cap patisserie"]),
+    ("bac_pro_cuisine", ["bac pro cuisine", "baccalauréat professionnel cuisine", "baccalaureat professionnel cuisine"]),
+    ("tfp_serveur", ["tfp serveur", "serveur en restauration"]),
+    ("cap_cuisine", ["cap cuisine"]),
+    ("tfp_commis_cuisine", ["tfp commis", "commis de cuisine", "titre à finalité professionnelle commis", "titre a finalite professionnelle commis"]),
+]
+
+
+def detect_formation_key(data: dict[str, Any], text: str = "") -> str | None:
+    forms = _formations_catalog()
+    if not forms:
+        return None
+    rncp = re.sub(r"\D", "", str(data.get("diplome_rncp") or ""))
+    code = re.sub(r"\s+", "", str(data.get("diplome_code") or "")).upper()
+    blob = " ".join(
+        [
+            str(data.get("diplome_intitule") or ""),
+            str(data.get("formation_key") or ""),
+            (text or "")[:1500],
+        ]
+    ).lower()
+    for k, f in forms.items():
+        if rncp and re.sub(r"\D", "", str(f.get("rncp") or "")) == rncp:
+            return k
+        fc = re.sub(r"\s+", "", str(f.get("code_diplome") or "")).upper()
+        if code and fc and code == fc:
+            return k
+    for k, aliases in _FORMATION_ALIASES:
+        if k in forms and any(a in blob for a in aliases):
+            return k
+    return None
+
+
+def apply_formation_catalog(data: dict[str, Any], text: str = "") -> dict[str, Any]:
+    """NPEC / RNCP / code diplôme officiels CFI. Heures fiche conservées si présentes."""
+    forms = _formations_catalog()
+    key = data.get("formation_key") if data.get("formation_key") in forms else None
+    key = key or detect_formation_key(data, text)
+    if not key or key not in forms:
+        return data
+    f = forms[key]
+    data["formation_key"] = key
+    data["diplome_intitule"] = f.get("intitule") or data.get("diplome_intitule")
+    data["diplome_rncp"] = str(f.get("rncp") or data.get("diplome_rncp") or "")
+    data["diplome_code"] = str(f.get("code_diplome") or data.get("diplome_code") or "")
+    data["diplome_code_type"] = str(f.get("code_type") or data.get("diplome_code_type") or "")
+    data["npec_annuel"] = float(f.get("npec_annuel") or 0)
+    if not data.get("opco"):
+        data["opco"] = f.get("opco") or "AKTO"
+    if not data.get("formation_heures"):
+        data["formation_heures"] = int(f.get("heures") or 420)
+    return data
+
+
+
 def _split_sections(text: str) -> dict[str, str]:
-    """Découpe le texte en sections numérotées de la fiche récap."""
+    """Découpe le texte — numérotation optionnelle, titres souples."""
     text = text.replace("\u00a0", " ")
-    # Patterns de début de section
     markers = [
-        (r"1\.\s*Employeur", "employeur"),
-        (r"2\.\s*Apprenti", "apprenti"),
-        (r"3\.\s*Parcours", "parcours"),
-        (r"3\.\s*Ma[iî]tre", "maitre"),
-        (r"4\.\s*Ma[iî]tre", "maitre"),
-        (r"4\.\s*Contrat", "contrat"),
-        (r"5\.\s*Contrat", "contrat"),
-        (r"5\.\s*Formation", "formation"),
-        (r"6\.\s*Formation", "formation"),
-        (r"6\.\s*R[ée]mun[ée]ration", "remuneration"),
-        (r"7\.\s*R[ée]mun[ée]ration", "remuneration"),
+        (r"(?im)^(?:\d+\s*[.\-–)]\s*)?employeur\b", "employeur"),
+        (r"(?im)^(?:\d+\s*[.\-–)]\s*)?apprenti", "apprenti"),
+        (r"(?im)^(?:\d+\s*[.\-–)]\s*)?parcours", "parcours"),
+        (r"(?im)^(?:\d+\s*[.\-–)]\s*)?ma[iî]tre", "maitre"),
+        (r"(?im)^(?:\d+\s*[.\-–)]\s*)?contrat\b", "contrat"),
+        (r"(?im)^(?:\d+\s*[.\-–)]\s*)?formation\b", "formation"),
+        (r"(?im)^(?:\d+\s*[.\-–)]\s*)?r[ée]mun[ée]ration", "remuneration"),
     ]
     positions: list[tuple[int, str]] = []
+    seen = set()
     for pat, name in markers:
-        m = re.search(pat, text, re.I)
-        if m:
+        m = re.search(pat, text)
+        if m and name not in seen:
             positions.append((m.start(), name))
+            seen.add(name)
     positions.sort()
     sections: dict[str, str] = {}
     for i, (start, name) in enumerate(positions):
         end = positions[i + 1][0] if i + 1 < len(positions) else len(text)
         sections[name] = text[start:end]
+    if not sections:
+        sections["__all__"] = text
     return sections
 
 
@@ -969,12 +1069,44 @@ def extract_pdf_text(pdf_path: Path | str) -> str:
 
 
 def extract_docx_text(docx_path: Path | str) -> str:
+    """Texte DOCX en conservant tableaux (label / valeur) et paragraphes."""
+    path = Path(docx_path)
+    lines: list[str] = []
+    try:
+        from docx import Document
+
+        doc = Document(str(path))
+        for p in doc.paragraphs:
+            t = html.unescape((p.text or "").replace("\u00a0", " ")).strip()
+            if t:
+                lines.append(t)
+        for table in doc.tables:
+            for row in table.rows:
+                cells = [html.unescape((c.text or "").replace("\u00a0", " ")).strip() for c in row.cells]
+                cells = [c for c in cells if c]
+                if not cells:
+                    continue
+                if len(cells) == 1:
+                    lines.append(cells[0])
+                else:
+                    # 1re cellule = label, reste = valeur (tableaux CFI)
+                    lines.append(cells[0])
+                    lines.append(" ".join(cells[1:]))
+        if lines:
+            return "\n".join(lines)
+    except Exception:
+        pass
+    # Repli XML brut
     import zipfile
 
-    with zipfile.ZipFile(docx_path) as z:
+    with zipfile.ZipFile(path) as z:
         xml = z.read("word/document.xml").decode("utf-8", errors="ignore")
+    xml = re.sub(r"</w:tc>", "\t", xml)
+    xml = re.sub(r"</w:tr>", "\n", xml)
+    xml = re.sub(r"</w:p>", "\n", xml)
     texts = [html.unescape(t) for t in re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml)]
-    return "\n".join(texts)
+    return "\n".join(t.strip() for t in texts if t.strip())
+
 
 
 def extract_from_free_text(text: str, hint: str = "") -> dict[str, Any]:
@@ -1143,6 +1275,7 @@ def to_form_demo(data: dict[str, Any]) -> dict[str, Any]:
             demo["npec_annuel"] = float(demo["npec_annuel"])
         except (TypeError, ValueError):
             pass
+    apply_formation_catalog(demo)
     return demo
 
 
