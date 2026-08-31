@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import re
-
-import base64
+import io
+import zipfile
 import shutil
 import sys
 from datetime import date, timedelta
@@ -28,7 +28,7 @@ from app.extract import (
 from app.fill_cerfa import data_from_dates, generate_cerfa
 from app.remuneration import calculer_remuneration, is_idcc_hcr
 
-APP_VERSION = "2026-08-19-v9"
+APP_VERSION = "2026-08-31-v10"
 
 st.set_page_config(
     page_title="CFI Méditerranée — Documents apprentissage",
@@ -449,50 +449,58 @@ def _mime(path: Path) -> str:
     return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-def render_downloads(files: dict[str, str]) -> None:
-    """Liens de téléchargement robustes (base64) + boutons Streamlit de secours."""
-    st.markdown("### Télécharger les documents")
-    st.info(
-        "Si le téléchargement ne démarre pas dans l’aperçu : ouvre le dossier **outputs** "
-        "dans l’explorateur de fichiers (panneau gauche) et récupère les 3 fichiers."
-    )
+def _pack_zip(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for key in ("cerfa", "convention", "mandat"):
+            path = Path(files.get(key) or "")
+            if path.exists() and path.is_file():
+                zf.write(path, path.name)
+    return buf.getvalue()
 
+
+def render_downloads(files: dict[str, str]) -> None:
+    """Boutons Streamlit uniquement — les data-URI sont bloqués dans l’iframe."""
+    slug = files.get("slug") or "documents"
+    st.markdown("### Télécharger les documents")
+    zip_bytes = _pack_zip(files)
+    if zip_bytes:
+        zip_name = f"CFI_{slug}.zip"
+        zip_path = OUTPUTS_DIR / zip_name
+        try:
+            zip_path.write_bytes(zip_bytes)
+        except Exception:
+            pass
+        st.download_button(
+            label="⬇ Télécharger les 3 fichiers (ZIP)",
+            data=zip_bytes,
+            file_name=zip_name,
+            mime="application/zip",
+            type="primary",
+            use_container_width=True,
+            key=f"dl_zip_{slug}",
+        )
     cols = st.columns(3)
     labels = [
-        ("cerfa", "📄 CERFA PDF"),
-        ("convention", "📝 Convention DOCX"),
-        ("mandat", "✍️ Mandat DOCX"),
+        ("cerfa", "CERFA (PDF)", "application/pdf"),
+        ("convention", "Convention (Word)", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("mandat", "Mandat (Word)", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
     ]
-    for col, (key, label) in zip(cols, labels):
-        path = Path(files.get(key, ""))
-        if not path.exists():
-            col.warning(f"{label} manquant")
-            continue
-        raw = path.read_bytes()
-        b64 = base64.b64encode(raw).decode("ascii")
-        mime = _mime(path)
-        # Lien HTML data-URI (souvent plus fiable dans un aperçu iframe)
-        col.markdown(
-            f"""
-            <a href="data:{mime};base64,{b64}"
-               download="{path.name}"
-               style="display:block;text-align:center;padding:0.7rem 0.5rem;
-                      background:#1b3a5f;color:#fff;border-radius:8px;
-                      text-decoration:none;font-weight:600;margin-bottom:0.5rem;">
-               ⬇ {label}
-            </a>
-            <p style="text-align:center;font-size:0.75rem;color:#666;margin:0;">{path.name}</p>
-            """,
-            unsafe_allow_html=True,
-        )
-        col.download_button(
-            label=f"Secours · {path.suffix.upper()}",
-            data=raw,
-            file_name=path.name,
-            mime=mime,
-            use_container_width=True,
-            key=f"dl_fallback_{key}_{path.name}",
-        )
+    for col, (key, label, mime) in zip(cols, labels):
+        path = Path(files.get(key) or "")
+        with col:
+            if not path.exists():
+                st.warning(f"{label} manquant")
+                continue
+            st.download_button(
+                label=f"⬇ {label}",
+                data=path.read_bytes(),
+                file_name=path.name,
+                mime=mime,
+                use_container_width=True,
+                key=f"dl_{key}_{path.name}",
+            )
+            st.caption(path.name)
 
 
 def main():
