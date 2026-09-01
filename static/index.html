@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CFI Méditerranée — Documents d’apprentissage</title>
+  <style>
+    :root { --navy:#1b3a5f; --navy2:#2c5f8a; --bg:#f4f7fb; --ok:#1a7f4c; --warn:#9a6b00; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, Segoe UI, sans-serif; background:var(--bg); color:#1a1a1a; }
+    header { background:var(--navy); color:#fff; padding:1rem 1.4rem; }
+    header h1 { margin:0; font-size:1.25rem; font-weight:650; }
+    header p { margin:.25rem 0 0; opacity:.85; font-size:.9rem; }
+    .wrap { max-width:1120px; margin:0 auto; padding:1rem 1.1rem 3rem; }
+    .tabs { display:flex; gap:.35rem; flex-wrap:wrap; margin:1rem 0; }
+    .tabs button { border:0; background:#fff; padding:.55rem .85rem; border-radius:8px; cursor:pointer; font-weight:600; color:var(--navy); box-shadow:0 1px 2px #0001; }
+    .tabs button.on { background:var(--navy); color:#fff; }
+    .panel { display:none; background:#fff; border-radius:12px; padding:1.1rem; box-shadow:0 1px 4px #0001; }
+    .panel.on { display:block; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:.75rem 1rem; }
+    label { display:flex; flex-direction:column; gap:.28rem; font-size:.82rem; font-weight:600; color:#334; }
+    input, select, textarea { padding:.5rem .6rem; border:1px solid #c9d3e0; border-radius:8px; font:inherit; }
+    input:focus, select:focus { outline:2px solid #8bb4d9; border-color:var(--navy2); }
+    .btn { background:var(--navy); color:#fff; border:0; padding:.7rem 1.1rem; border-radius:8px; font-weight:700; cursor:pointer; }
+    .btn.sec { background:#fff; color:var(--navy); border:1px solid var(--navy); }
+    .btn:disabled { opacity:.5; cursor:not-allowed; }
+    .row { display:flex; gap:.6rem; flex-wrap:wrap; margin:.8rem 0; align-items:center; }
+    .msg { padding:.7rem .9rem; border-radius:8px; margin:.6rem 0; font-size:.92rem; }
+    .ok { background:#e6f6ec; color:#145c32; }
+    .err { background:#fde8e8; color:#8a1f1f; }
+    .info { background:#e8f1fb; color:#1b3a5f; }
+    .warn { background:#fff6dd; color:#7a5a00; }
+    table { width:100%; border-collapse:collapse; font-size:.88rem; }
+    th, td { text-align:left; padding:.4rem .5rem; border-bottom:1px solid #e6ecf3; }
+    .dl { display:flex; gap:.6rem; flex-wrap:wrap; margin-top:.8rem; }
+    .dl a { display:inline-block; background:var(--navy); color:#fff; text-decoration:none; padding:.75rem 1.1rem; border-radius:8px; font-weight:700; }
+    .dl a.zip { background:var(--ok); }
+    h2 { margin:.2rem 0 1rem; font-size:1.05rem; color:var(--navy); }
+    .banner { background:#eaf3ff; border:1px solid #c5d8f0; border-radius:10px; padding:.7rem .9rem; margin-bottom:1rem; font-size:.9rem; }
+    footer { text-align:center; color:#667; font-size:.8rem; padding:1.5rem; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>CFI Méditerranée — Documents d’apprentissage</h1>
+  <p id="cfaLine">CERFA 10103-14 · Convention · Mandat</p>
+</header>
+<div class="wrap">
+  <div class="tabs" id="tabs"></div>
+  <div id="p-import" class="panel">
+    <h2>Importer une fiche récapitulative</h2>
+    <p>PDF ou Word. Tu pourras corriger ensuite. La saisie manuelle reste possible sans fichier.</p>
+    <input type="file" id="files" multiple accept=".pdf,.docx,.doc" />
+    <div class="row">
+      <button class="btn" id="btnExtract">Analyser et préremplir</button>
+    </div>
+    <div id="extractOut"></div>
+  </div>
+  <div id="p-emp" class="panel"><h2>Employeur</h2><div class="grid" id="g-emp"></div></div>
+  <div id="p-app" class="panel"><h2>Apprenti</h2><div class="grid" id="g-app"></div></div>
+  <div id="p-mai" class="panel"><h2>Maître d’apprentissage</h2><div class="grid" id="g-mai"></div></div>
+  <div id="p-ctr" class="panel"><h2>Contrat & rémunération</h2><div class="grid" id="g-ctr"></div><div id="remuBox"></div></div>
+  <div id="p-form" class="panel"><h2>Formation</h2><div class="banner" id="formBanner"></div><div class="grid" id="g-form"></div></div>
+  <div id="p-gen" class="panel">
+    <h2>Générer les documents</h2>
+    <div id="recap"></div>
+    <div class="row">
+      <button class="btn" id="btnGen">Générer CERFA + Convention + Mandat</button>
+      <button class="btn sec" id="btnRemu">Recalculer la rémunération</button>
+    </div>
+    <div id="genOut"></div>
+  </div>
+</div>
+<footer>CFI Méditerranée · 57 Rue Dragon, 13006 Marseille · Les fichiers se téléchargent directement (ZIP / PDF / Word).</footer>
+<script>
+const TABS = [
+  ["import","Import"],["emp","Employeur"],["app","Apprenti"],["mai","Maître"],
+  ["ctr","Contrat"],["form","Formation"],["gen","Générer"]
+];
+const EU = ["allemagne","belgique","espagne","italie","portugal","pays-bas","luxembourg","pologne","roumanie","grèce","grece","autriche","irlande"];
+let META = {formations:{}, codes:{}, cfa:{}, smic:1823.03, defaults:{}};
+const $ = id => document.getElementById(id);
+function val(id, v){ const el=$(id); if(!el) return; if(v!==undefined){ el.value = v ?? ""; } return el.value; }
+function chk(id, v){ const el=$(id); if(!el) return false; if(v!==undefined) el.checked=!!v; return el.checked; }
+function opts(map, extra){
+  const o = extra ? [["", "—"]] : [];
+  Object.entries(map||{}).forEach(([k,lab]) => o.push([k, lab]));
+  return o.map(([k,l]) => `<option value="${k}">${l}</option>`).join("");
+}
+function field(id, label, type="text", extra=""){
+  if(type==="select") return `<label>${label}<select id="${id}">${extra}</select></label>`;
+  if(type==="checkbox") return `<label style="flex-direction:row;align-items:center;gap:.5rem"><input type="checkbox" id="${id}"> ${label}</label>`;
+  return `<label>${label}<input id="${id}" type="${type}" ${extra}></label>`;
+}
+function inferNat(dept, commune){
+  const d = (dept||"").replace(/\D/g,"").slice(-2);
+  const blob = (commune||"").toLowerCase();
+  if(d==="99") return EU.some(x => blob.includes(x)) ? "2" : "3";
+  return "1";
+}
+function showTab(key){
+  document.querySelectorAll(".panel").forEach(p => p.classList.remove("on"));
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.k===key));
+  $("p-"+key).classList.add("on");
+  if(key==="gen") renderRecap();
+  if(key==="ctr") refreshRemu();
+}
+function collect(){
+  const g = id => ($(id)?.value ?? "");
+  return {
+    employeur_denomination: g("employeur_denomination"),
+    employeur_siret: g("employeur_siret"),
+    employeur_type: g("employeur_type"),
+    employeur_specifique: g("employeur_specifique"),
+    employeur_representant: g("employeur_representant"),
+    employeur_num_voie: g("employeur_num_voie"),
+    employeur_voie: g("employeur_voie"),
+    employeur_cp: g("employeur_cp"),
+    employeur_commune: g("employeur_commune"),
+    employeur_ape: g("employeur_ape"),
+    employeur_effectif: g("employeur_effectif"),
+    employeur_idcc: g("employeur_idcc"),
+    employeur_tel: g("employeur_tel"),
+    employeur_mail: g("employeur_mail"),
+    use_hcr: $("use_hcr")?.checked,
+    apprenti_nom: g("apprenti_nom"),
+    apprenti_prenom: g("apprenti_prenom"),
+    apprenti_nir: g("apprenti_nir"),
+    apprenti_dn: g("apprenti_dn"),
+    apprenti_sexe: g("apprenti_sexe"),
+    apprenti_dept_naissance: g("apprenti_dept_naissance"),
+    apprenti_commune_naissance: g("apprenti_commune_naissance"),
+    apprenti_nationalite: g("apprenti_nationalite"),
+    apprenti_regime_social: g("apprenti_regime_social"),
+    apprenti_rqth: $("apprenti_rqth")?.checked,
+    apprenti_num_voie: g("apprenti_num_voie"),
+    apprenti_voie: g("apprenti_voie"),
+    apprenti_cp: g("apprenti_cp"),
+    apprenti_commune: g("apprenti_commune"),
+    apprenti_tel: g("apprenti_tel"),
+    apprenti_mail: g("apprenti_mail"),
+    apprenti_situation_avant: g("apprenti_situation_avant"),
+    apprenti_dernier_diplome: g("apprenti_dernier_diplome"),
+    apprenti_derniere_classe: g("apprenti_derniere_classe"),
+    apprenti_intitule_diplome: g("apprenti_intitule_diplome"),
+    rep_nom: g("rep_nom"),
+    maitre_nom: g("maitre_nom"),
+    maitre_prenom: g("maitre_prenom"),
+    maitre_dn: g("maitre_dn"),
+    maitre_mail: g("maitre_mail"),
+    maitre_emploi: g("maitre_emploi"),
+    maitre_diplome: g("maitre_diplome"),
+    maitre_niveau_diplome: g("maitre_niveau_diplome"),
+    contrat_type: g("contrat_type"),
+    contrat_derogation: g("contrat_derogation"),
+    annee_depart: g("annee_depart"),
+    d_concl: g("d_concl"),
+    d_debut: g("d_debut"),
+    d_fin: g("d_fin"),
+    d_pratique: g("d_pratique"),
+    contrat_duree_h: g("contrat_duree_h"),
+    contrat_duree_min: g("contrat_duree_min"),
+    smic_val: g("smic_val"),
+    diplome_intitule: g("diplome_intitule"),
+    diplome_rncp: g("diplome_rncp"),
+    diplome_code: g("diplome_code"),
+    diplome_code_type: g("diplome_code_type"),
+    formation_heures: g("formation_heures"),
+    formation_heures_distance: g("formation_heures_distance"),
+    d_cfa: g("d_cfa"),
+    d_exam: g("d_exam"),
+    npec_annuel: g("npec_annuel"),
+    opco: g("opco"),
+    formation_key: g("formation_key"),
+  };
+}
+function fill(demo){
+  Object.entries(demo||{}).forEach(([k,v]) => {
+    const el = $(k);
+    if(!el) return;
+    if(el.type==="checkbox") el.checked = !!v;
+    else if(el.type==="date" && v) el.value = String(v).slice(0,10);
+    else el.value = v ?? "";
+  });
+  if($("use_hcr") && (demo.employeur_idcc||"").includes("1979")) $("use_hcr").checked = true;
+  if(demo.formation_key && $("formation_key")) {
+    $("formation_key").value = demo.formation_key;
+    applyFormation(demo.formation_key, false);
+  }
+}
+function applyFormation(key, overwrite=true){
+  const f = META.formations[key]; if(!f) return;
+  const set = (id,v) => { if($(id) && (overwrite || !$(id).value)) $(id).value = v; };
+  set("diplome_intitule", f.intitule||"");
+  set("diplome_rncp", f.rncp||"");
+  set("diplome_code", f.code_diplome||"");
+  set("diplome_code_type", f.code_type||"");
+  set("formation_heures", f.heures||420);
+  set("npec_annuel", f.npec_annuel||0);
+  if(overwrite || !$("opco").value) $("opco").value = f.opco||"AKTO";
+  $("formBanner").innerHTML = `<b>${f.label||""}</b> · type CERFA <b>${f.code_type||""}</b> · code <b>${f.code_diplome||""}</b> · RNCP <b>${f.rncp||""}</b> · NPEC <b>${f.npec_annuel||0} €</b>`;
+}
+function renderRecap(){
+  const p = collect();
+  $("recap").innerHTML = `
+    <div class="info msg">
+      <b>${p.employeur_denomination||"—"}</b> · SIRET ${p.employeur_siret||"—"} · IDCC ${p.employeur_idcc||"—"}<br>
+      <b>${p.apprenti_prenom||""} ${p.apprenti_nom||""}</b> · né(e) ${p.apprenti_dn||"—"} · NIR ${p.apprenti_nir||"—"} · nat. ${p.apprenti_nationalite||"—"}<br>
+      Maître : ${p.maitre_prenom||""} ${p.maitre_nom||""} · ${p.maitre_emploi||"—"}<br>
+      Contrat type <b>${p.contrat_type||"—"}</b> · ${p.d_debut||"—"} → ${p.d_fin||"—"}<br>
+      ${p.diplome_intitule||"—"} · RNCP ${p.diplome_rncp||"—"} · code ${p.diplome_code||"—"} · type ${p.diplome_code_type||"—"} · NPEC ${p.npec_annuel||"—"} €
+    </div>`;
+}
+async function refreshRemu(){
+  const box = $("remuBox");
+  try {
+    const r = await fetch("/api/remuneration",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(collect())});
+    const j = await r.json();
+    if(!r.ok) throw new Error(j.detail||"erreur");
+    const rows = (j.periodes||[]).map(p => `<tr><td>${p.annee_execution}</td><td>${p.debut}</td><td>${p.fin}</td><td>${p.age} ans</td><td>${p.pourcentage}%</td><td>${p.base}</td><td>${p.montant.toFixed(2)} €</td></tr>`).join("");
+    box.innerHTML = `<div class="ok msg">Salaire à l’embauche <b>${j.salaire_embauche.toFixed(2)} €</b> · grille ${j.grille==="hcr"?"HCR 1979":"légale SMIC"}</div>
+      <table><thead><tr><th>Année</th><th>Du</th><th>Au</th><th>Âge</th><th>%</th><th>Base</th><th>Montant</th></tr></thead><tbody>${rows}</tbody></table>`;
+  } catch(e){ box.innerHTML = `<div class="warn msg">${e.message}</div>`; }
+}
+function buildForms(){
+  const C = META.codes;
+  $("g-emp").innerHTML = [
+    field("employeur_denomination","Dénomination *"),
+    field("employeur_siret","SIRET (14 chiffres) *"),
+    field("employeur_type","Type d’employeur","select", opts(C.type_employeur)),
+    field("employeur_specifique","Employeur spécifique","select", opts(C.employeur_specifique)),
+    field("employeur_representant","Représentant légal (mandat)"),
+    field("employeur_num_voie","N° voie"),
+    field("employeur_voie","Voie"),
+    field("employeur_cp","Code postal"),
+    field("employeur_commune","Commune"),
+    field("employeur_ape","Code APE"),
+    field("employeur_effectif","Effectif"),
+    field("employeur_idcc","IDCC"),
+    field("employeur_tel","Téléphone"),
+    field("employeur_mail","Courriel"),
+    field("use_hcr","Grille HCR avenant n°35 (IDCC 1979)","checkbox"),
+  ].join("");
+  $("g-app").innerHTML = [
+    field("apprenti_nom","Nom de naissance *"),
+    field("apprenti_prenom","Prénom *"),
+    field("apprenti_nir","NIR 13 chiffres"),
+    field("apprenti_dn","Date de naissance *","date"),
+    field("apprenti_sexe","Sexe","select", `<option value="M">M — Masculin</option><option value="F">F — Féminin</option>`),
+    field("apprenti_dept_naissance","Dépt. naissance (99 si étranger)"),
+    field("apprenti_commune_naissance","Commune / pays de naissance"),
+    field("apprenti_nationalite","Nationalité (1 FR · 2 UE · 3 hors UE)","select", opts(C.nationalite)),
+    field("apprenti_regime_social","Régime social","select", opts(C.regime_social)),
+    field("apprenti_rqth","RQTH","checkbox"),
+    field("apprenti_num_voie","N° voie"),
+    field("apprenti_voie","Voie"),
+    field("apprenti_cp","CP"),
+    field("apprenti_commune","Commune"),
+    field("apprenti_tel","Téléphone"),
+    field("apprenti_mail","Mail"),
+    field("apprenti_situation_avant","Situation avant contrat","select", opts(C.situation_avant_contrat)),
+    field("apprenti_dernier_diplome","Dernier diplôme / plus élevé","select", opts(C.diplome_plus_eleve)),
+    field("apprenti_derniere_classe","Dernière classe","select", opts(C.derniere_classe, true)),
+    field("apprenti_intitule_diplome","Intitulé précis du dernier diplôme"),
+    field("rep_nom","Représentant légal (si mineur)"),
+  ].join("");
+  $("g-mai").innerHTML = [
+    field("maitre_nom","Nom *"),
+    field("maitre_prenom","Prénom *"),
+    field("maitre_dn","Date de naissance","date"),
+    field("maitre_mail","Mail"),
+    field("maitre_emploi","Emploi occupé"),
+    field("maitre_diplome","Diplôme"),
+    field("maitre_niveau_diplome","Niveau diplôme","select", opts(C.niveau_diplome_maitre, true)),
+  ].join("");
+  $("g-ctr").innerHTML = [
+    field("contrat_type","Type de contrat *","select", opts(C.type_contrat)),
+    field("contrat_derogation","Dérogation","select", opts(C.type_derogation)),
+    field("annee_depart","Année départ rémunération","select", `<option value="1">1ᵉ année</option><option value="2">2ᵉ année</option><option value="3">3ᵉ année</option>`),
+    field("d_concl","Conclusion *","date"),
+    field("d_debut","Début exécution *","date"),
+    field("d_fin","Fin contrat *","date"),
+    field("d_pratique","Début pratique employeur","date"),
+    field("contrat_duree_h","Heures / semaine","number"),
+    field("contrat_duree_min","Minutes","number"),
+    field("smic_val","SMIC mensuel brut (€)","number"),
+  ].join("");
+  const flab = Object.entries(META.formations).map(([k,f]) => `<option value="${k}">${f.label} · RNCP ${f.rncp} · ${f.npec_annuel} €</option>`).join("");
+  $("g-form").innerHTML = [
+    field("formation_key","Formation préparée *","select", flab),
+    field("diplome_intitule","Intitulé diplôme *"),
+    field("diplome_rncp","RNCP *"),
+    field("diplome_code","Code diplôme *"),
+    field("diplome_code_type","Code type diplôme (CERFA)","select", opts(C.code_type_diplome)),
+    field("formation_heures","Heures formation","number"),
+    field("formation_heures_distance","Dont à distance","number"),
+    field("d_cfa","Début formation CFA *","date"),
+    field("d_exam","Fin examens *","date"),
+    field("npec_annuel","NPEC annuel (€)","number"),
+    field("opco","OPCO"),
+  ].join("");
+  $("employeur_type").value = "12";
+  $("employeur_specifique").value = "0";
+  $("apprenti_regime_social").value = "2";
+  $("apprenti_nationalite").value = "1";
+  $("contrat_type").value = "11";
+  $("contrat_duree_h").value = 35;
+  $("contrat_duree_min").value = 0;
+  $("smic_val").value = META.smic;
+  $("formation_heures_distance").value = 0;
+  const today = new Date().toISOString().slice(0,10);
+  ["d_concl","d_debut","d_pratique","d_cfa"].forEach(i => $(i).value = today);
+  const nxt = new Date(); nxt.setFullYear(nxt.getFullYear()+1);
+  $("d_fin").value = nxt.toISOString().slice(0,10);
+  $("d_exam").value = $("d_fin").value;
+  $("formation_key").addEventListener("change", e => applyFormation(e.target.value, true));
+  $("apprenti_dept_naissance").addEventListener("change", () => {
+    $("apprenti_nationalite").value = inferNat($("apprenti_dept_naissance").value, $("apprenti_commune_naissance").value);
+  });
+  $("employeur_idcc").addEventListener("input", () => {
+    $("use_hcr").checked = ($("employeur_idcc").value||"").replace(/\D/g,"") === "1979";
+  });
+  applyFormation($("formation_key").value, true);
+}
+async function init(){
+  const tb = $("tabs");
+  TABS.forEach(([k,lab],i) => {
+    const b = document.createElement("button");
+    b.textContent = (i)+". "+lab; b.dataset.k=k; if(i===0) b.classList.add("on");
+    b.onclick = () => showTab(k); tb.appendChild(b);
+  });
+  showTab("import");
+  META = await (await fetch("/api/meta")).json();
+  const c = META.cfa||{};
+  $("cfaLine").textContent = `${c.nom||""} · UAI ${c.uai||""} · ${c.adresse_ligne||""}`;
+  buildForms();
+  $("btnExtract").onclick = async () => {
+    const fs = $("files").files;
+    if(!fs.length){ $("extractOut").innerHTML = `<div class="warn msg">Choisis un fichier.</div>`; return; }
+    const fd = new FormData();
+    [...fs].forEach(f => fd.append("files", f));
+    $("extractOut").innerHTML = `<div class="info msg">Analyse…</div>`;
+    try {
+      const r = await fetch("/api/extract",{method:"POST", body:fd});
+      const j = await r.json();
+      if(!r.ok) throw new Error(j.detail||"échec");
+      fill(j.demo||{});
+      const rows = (j.recap||[]).map(x => `<tr><td>${x.champ}</td><td>${x.valeur}</td></tr>`).join("");
+      $("extractOut").innerHTML = `<div class="ok msg">Fiche lue — vérifie les onglets, puis génère.</div><table>${rows}</table>`;
+      showTab("emp");
+    } catch(e){ $("extractOut").innerHTML = `<div class="err msg">${e.message}</div>`; }
+  };
+  $("btnRemu").onclick = refreshRemu;
+  $("btnGen").onclick = async () => {
+    const p = collect();
+    if(!p.employeur_denomination || !p.apprenti_nom || !p.apprenti_prenom){
+      $("genOut").innerHTML = `<div class="err msg">Employeur, nom et prénom apprenti sont obligatoires.</div>`;
+      return;
+    }
+    $("genOut").innerHTML = `<div class="info msg">Génération en cours…</div>`;
+    try {
+      const r = await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});
+      const j = await r.json();
+      if(!r.ok) throw new Error(typeof j.detail==="string"?j.detail:JSON.stringify(j.detail));
+      const f = j.files;
+      $("genOut").innerHTML = `<div class="ok msg">Documents prêts pour <b>${j.slug}</b> — salaire embauche ${j.remuneration.salaire_embauche.toFixed(2)} €.</div>
+        <div class="dl">
+          <a class="zip" href="/api/download/${f.zip}">⬇ Les 3 fichiers (ZIP)</a>
+          <a href="/api/download/${f.cerfa}">CERFA PDF</a>
+          <a href="/api/download/${f.convention}">Convention Word</a>
+          <a href="/api/download/${f.mandat}">Mandat Word</a>
+        </div>
+        ${f.preview?`<p style="margin-top:1rem"><img src="/api/download/${f.preview}" alt="CERFA p.2" style="max-width:100%;border:1px solid #dde;border-radius:8px"></p>`:""}`;
+    } catch(e){ $("genOut").innerHTML = `<div class="err msg">${e.message}</div>`; }
+  };
+}
+init();
+</script>
+</body>
+</html>

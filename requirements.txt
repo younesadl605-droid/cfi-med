@@ -1,8 +1,8 @@
-streamlit>=1.32
+fastapi>=0.115
+uvicorn>=0.32
+python-multipart>=0.0.9
 pymupdf>=1.24
 python-docx>=1.1
 pyyaml>=6.0
 pypdf>=4.0
 lxml>=5.0
-
-# rebuild 2026-08-06-v3
