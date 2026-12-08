@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import secrets
 import tempfile
@@ -24,6 +25,7 @@ STATIC = ROOT / "static"
 STATIC.mkdir(exist_ok=True)
 
 app = FastAPI(title="CFI Méditerranée — Documents d'apprentissage")
+logger = logging.getLogger("uvicorn.error")
 
 # Protection optionnelle : définir CFI_PASSWORD (et éventuellement CFI_USER) dans Render
 # → le navigateur demande un identifiant/mot de passe. Sans variable, le site reste ouvert.
@@ -95,7 +97,9 @@ async def api_extract(files: list[UploadFile] = File(...), force_ia: bool = Form
                     if n in noms_ia:
                         part["_methode"] = "IA Claude" + (" + lecture exacte" if part.get("_exact") else "")
             except Exception as e:  # noqa: BLE001
-                warnings.append(f"Lecture IA indisponible ({type(e).__name__}) : lecture par règles utilisée.")
+                detail = getattr(e, "message", None) or str(e)
+                logger.error("Lecture IA en échec : %s: %s", type(e).__name__, detail)
+                warnings.append(f"Lecture IA indisponible ({type(e).__name__} : {str(detail)[:300]}) — lecture par règles utilisée.")
         elif a_lire_ia and not ia_ok:
             warnings.append(
                 "Document(s) hors modèle CFI lus sans IA (OCR + règles) : vérifie bien les champs. "
