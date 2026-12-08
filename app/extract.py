@@ -1058,7 +1058,14 @@ def apply_formation_catalog(data: dict[str, Any], text: str = "") -> dict[str, A
     data["diplome_rncp"] = str(f.get("rncp") or data.get("diplome_rncp") or "")
     data["diplome_code"] = str(f.get("code_diplome") or data.get("diplome_code") or "")
     data["diplome_code_type"] = str(f.get("code_type") or data.get("diplome_code_type") or "")
-    data["npec_annuel"] = float(f.get("npec_annuel") or 0)
+    try:
+        from app.cout import npec_pour
+        from app.pipeline import parse_date
+
+        d_concl = parse_date(data.get("d_concl") or data.get("d_debut"), date.today())
+        data["npec_annuel"] = npec_pour(key, d_concl, data.get("employeur_idcc")) or float(f.get("npec_annuel") or 0)
+    except Exception:
+        data["npec_annuel"] = float(f.get("npec_annuel") or 0)
     if not data.get("opco"):
         data["opco"] = f.get("opco") or "AKTO"
     if not data.get("formation_heures"):
@@ -1207,49 +1214,154 @@ def extract_from_free_text(text: str, hint: str = "") -> dict[str, Any]:
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
+
+OCR_LANG = "fra"
+
+
+def _ocr_pdf_document(doc: "fitz.Document", max_pages: int = 6) -> str:
+    """OCR (Tesseract via PyMuPDF) des pages sans texte. Vide si Tesseract absent."""
+    parts: list[str] = []
+    for i, page in enumerate(doc):
+        if i >= max_pages:
+            break
+        try:
+            tp = page.get_textpage_ocr(language=OCR_LANG, dpi=250, full=True)
+            parts.append(page.get_text("text", textpage=tp) or "")
+        except Exception:
+            return ""
+    return "\n".join(parts)
+
+
+def extract_pdf_text_or_ocr(pdf_path: Path | str) -> tuple[str, bool]:
+    """(texte, ocr_utilisé). Bascule sur l'OCR si le PDF est un scan (peu de texte)."""
+    doc = fitz.open(pdf_path)
+    try:
+        text = "\n".join(page.get_text("text") or "" for page in doc)
+        if len(re.sub(r"\s", "", text)) >= 80 * max(1, min(doc.page_count, 3)) // 3:
+            return text, False
+        ocr = _ocr_pdf_document(doc)
+        return (ocr, True) if len(ocr.strip()) > len(text.strip()) else (text, False)
+    finally:
+        doc.close()
+
+
+def extract_image_text(img_path: Path | str) -> str:
+    """OCR d'une photo / image (jpg, png…)."""
+    try:
+        img = fitz.open(img_path)
+        pdf = fitz.open("pdf", img.convert_to_pdf())
+        img.close()
+        try:
+            return _ocr_pdf_document(pdf, max_pages=1)
+        finally:
+            pdf.close()
+    except Exception:
+        return ""
+
+
+def extract_doc_text(doc_path: Path | str) -> str:
+    """Ancien format Word (.doc) : antiword, sinon conversion LibreOffice."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    path = Path(doc_path)
+    if shutil.which("antiword"):
+        try:
+            r = subprocess.run(["antiword", "-w", "0", str(path)], capture_output=True, timeout=60)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if soffice:
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run([soffice, "--headless", "--convert-to", "docx", "--outdir", td, str(path)],
+                           capture_output=True, timeout=120)
+            out = Path(td) / (path.stem + ".docx")
+            if out.exists():
+                return extract_docx_text(out)
+    raise ValueError("format .doc illisible sur ce serveur — enregistre-le en .docx ou PDF")
+
+
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".tif", ".tiff", ".bmp"}
+EXACT_SOURCES = {"cerfa_fillable", "fiche_recap"}
+
 # ─── API publique ─────────────────────────────────────────────────────────
 
 
 def extract_file(path: Path | str, original_name: str = "") -> dict[str, Any]:
+    """
+    Lecture « exacte » sans IA :
+      CERFA rempli (champs PDF) > fiche récap CFI > texte libre (règles), avec OCR pour scans/photos.
+    Le champ _exact indique si la lecture est fiable à 100 % (pas besoin de l'IA).
+    """
     path = Path(path)
-    name = (original_name or path.name).lower()
+    fname = original_name or path.name
+    name = fname.lower()
     suffix = path.suffix.lower()
+    hint = "employeur" if any(x in name for x in ["employeur", "entreprise", "kbis", "siret"]) else ""
+    if any(x in name for x in ["apprenti", "candidat", "dossier"]):
+        hint = "apprenti"
 
-    if suffix == ".pdf":
-        if _is_cerfa_fillable(path):
-            data = extract_cerfa_fillable(path)
-            data["_filename"] = original_name or path.name
-            return data
-        text = extract_pdf_text(path)
-        if is_fiche_recap(text):
-            data = extract_fiche_recap(text)
-            data["_filename"] = original_name or path.name
-            return data
-        hint = "employeur" if any(x in name for x in ["employeur", "entreprise"]) else ""
-        if any(x in name for x in ["apprenti", "candidat", "dossier"]):
-            hint = "apprenti"
-        data = extract_from_free_text(text, hint=hint)
-        data["_filename"] = original_name or path.name
-        data["_text_preview"] = text[:500]
+    def _finish(data: dict[str, Any], methode: str, text: str = "") -> dict[str, Any]:
+        data["_filename"] = fname
+        data["_methode"] = methode
+        data["_exact"] = data.get("_source") in EXACT_SOURCES
+        if text and not data["_exact"]:
+            data["_text_preview"] = text[:500]
         return data
 
-    if suffix in (".docx", ".doc"):
-        text = extract_docx_text(path)
-        if is_fiche_recap(text):
-            data = extract_fiche_recap(text)
-        else:
-            data = extract_from_free_text(text, hint=name)
-        data["_filename"] = original_name or path.name
-        return data
+    try:
+        if suffix == ".pdf":
+            if _is_cerfa_fillable(path):
+                return _finish(extract_cerfa_fillable(path), "CERFA rempli (lecture exacte)")
+            text, ocr = extract_pdf_text_or_ocr(path)
+            if is_fiche_recap(text):
+                data = extract_fiche_recap(text)
+                if ocr:  # scan : l'ordre des colonnes peut être mélangé → pas « exact », l'IA reprend la main
+                    data["_source"] = "fiche_recap_ocr"
+                    data.setdefault("_warnings", []).append(
+                        f"{fname} : fiche scannée lue par OCR — vérifie surtout Maître d'apprentissage et Représentant légal.")
+                return _finish(data, "Fiche récap CFI" + (" (scan, OCR)" if ocr else ""))
+            return _finish(extract_from_free_text(text, hint=hint), "Règles" + (" + OCR" if ocr else ""), text)
 
-    return {"_error": f"Format non supporté: {suffix}", "_filename": original_name or path.name}
+        if suffix in (".docx", ".doc", ".odt", ".txt", ".rtf"):
+            if suffix == ".docx":
+                text = extract_docx_text(path)
+            elif suffix == ".doc":
+                text = extract_doc_text(path)
+            else:
+                from app.extract_ai import _doc_to_text
+
+                text = _doc_to_text(path, suffix)
+            if is_fiche_recap(text):
+                return _finish(extract_fiche_recap(text), "Fiche récap CFI")
+            return _finish(extract_from_free_text(text, hint=hint), "Règles", text)
+
+        if suffix in IMAGE_SUFFIXES:
+            text = extract_image_text(path)
+            if not text.strip():
+                return _finish({"_source": "image", "_warnings": [f"{fname} : image illisible sans IA (OCR indisponible)."]}, "Image")
+            if is_fiche_recap(text):
+                data = extract_fiche_recap(text)
+                data["_source"] = "fiche_recap_ocr"
+                data.setdefault("_warnings", []).append(
+                    f"{fname} : photo lue par OCR — vérifie surtout Maître d'apprentissage et Représentant légal.")
+                return _finish(data, "Fiche récap CFI (photo, OCR)")
+            return _finish(extract_from_free_text(text, hint=hint), "Règles + OCR", text)
+    except Exception as e:  # noqa: BLE001
+        return {"_error": f"lecture impossible ({e})", "_filename": fname, "_exact": False}
+
+    return {"_error": f"Format non supporté: {suffix}", "_filename": fname, "_exact": False}
 
 
 def merge_extractions(parts: list[dict[str, Any]]) -> dict[str, Any]:
-    priority = {"cerfa_fillable": 0, "fiche_recap": 1}
+    priority = {"cerfa_fillable": 0, "fiche_recap": 1, "ia": 2}
     ordered = sorted(parts, key=lambda d: priority.get(d.get("_source", ""), 9))
     merged: dict[str, Any] = {"_sources": [], "_warnings": []}
-    meta = {"_source", "_filename", "_fields_lus", "_text_preview", "_kind", "_error", "_warnings", "_sources", "_cerfa_keys"}
+    meta = {"_source", "_filename", "_fields_lus", "_text_preview", "_kind", "_error", "_warnings", "_sources",
+            "_cerfa_keys", "_methode", "_exact", "_a_verifier", "_documents", "_usage"}
     locked: set[str] = set()
 
     for part in ordered:
@@ -1267,15 +1379,18 @@ def merge_extractions(parts: list[dict[str, Any]]) -> dict[str, Any]:
                 continue
             if k in locked and src_type not in ("cerfa_fillable", "fiche_recap"):
                 continue
+            if k in merged and src_type not in priority:
+                continue  # les règles ne remplacent jamais une valeur déjà trouvée
             merged[k] = v
-            if src_type in ("cerfa_fillable", "fiche_recap"):
+            if src_type in priority:
                 locked.add(k)
 
     return merged
 
 
 def to_form_demo(data: dict[str, Any]) -> dict[str, Any]:
-    skip = {"_source", "_filename", "_fields_lus", "_text_preview", "_kind", "_error", "_warnings", "_sources"}
+    skip = {"_source", "_filename", "_fields_lus", "_text_preview", "_kind", "_error", "_warnings", "_sources",
+            "_methode", "_exact", "_a_verifier", "_documents", "_usage", "_cerfa_keys"}
     demo = {k: v for k, v in data.items() if k not in skip and v not in (None, "")}
     for k, v in list(demo.items()):
         if isinstance(v, str):

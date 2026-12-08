@@ -1,6 +1,18 @@
 # CFI Méditerranée — Documents d’apprentissage
 
-Site web (plus de Streamlit) : import d’une fiche, formulaire, génération CERFA + convention + mandat.
+Site web : import des documents du dossier, formulaire, **estimation du coût employeur (façon AKTO)**,
+génération CERFA 10103*14 + convention + mandat.
+
+## Ce que fait le site
+
+| Onglet | Rôle |
+|---|---|
+| 0. Import | Lit **n’importe quel document** : fiche récap CFI et CERFA rempli (lecture exacte, gratuite) ; tout le reste — fiche d’une autre école, Kbis, CV, pièce d’identité, scan, photo, Word, ODT — par l’**IA Claude** si la clé est configurée, sinon OCR + règles. Plusieurs fichiers à la fois, croisés entre eux. Les champs douteux sont surlignés en jaune. |
+| 1 à 5 | Formulaire (employeur, apprenti + représentant légal, maître, contrat, formation). Contrôles automatiques : SIRET (clé de Luhn), NIR ↔ sexe/date de naissance, durée du contrat, âge, début CFA à ±3 mois… Les erreurs s’affichent en pastille sur les onglets. |
+| 6. Coût & aides | Salaires bruts mois par mois, prise en charge OPCO (NPEC / 365 × jours), reste à charge, aide à l’embauche (règles du décret du 6/03/2026), aide AKTO fonction tutorale HCR, aide Agefiph → **coût net estimé**. Imprimable en PDF pour l’employeur. |
+| 7. Générer | Récapitulatif + contrôles, puis CERFA PDF, convention et mandat Word (ZIP). |
+
+Le formulaire est sauvegardé automatiquement dans l’onglet du navigateur (effacé à sa fermeture).
 
 ## Lancer en local
 
@@ -9,14 +21,32 @@ pip install -r requirements.txt
 python -m uvicorn webapp:app --host 0.0.0.0 --port 8080
 ```
 
-Ouvrir http://localhost:8080
+Ouvrir http://localhost:8080 — tests : `python -m pytest tests`
 
-## Mettre en ligne (tout le monde peut l’utiliser)
+## Variables d’environnement (Render → Environment)
 
-1. Le code est sur GitHub : `younesadl605-droid/cfi-med`
-2. Créer un compte gratuit sur [Render](https://render.com)
-3. **New + → Web Service → Connect GitHub → cfi-med**
-4. Render détecte le `Dockerfile`. **Create Web Service**
-5. Tu obtiens une URL du type `https://cfi-med.onrender.com` à partager
+| Variable | Effet |
+|---|---|
+| `ANTHROPIC_API_KEY` | Active la lecture IA de tous les documents (clé créée sur console.anthropic.com). Sans clé : OCR + règles. |
+| `CFI_AI_MODEL` | Modèle IA (défaut `claude-sonnet-5-5`). |
+| `CFI_PASSWORD` (+ `CFI_USER`, défaut `cfi`) | Protège tout le site par identifiant / mot de passe. Sans variable : site ouvert. |
 
-Téléchargements = vrais fichiers (ZIP / PDF / Word), plus de bouton Streamlit bloqué.
+⚠️ Avec l’IA, les documents (NIR, RQTH…) sont envoyés à Anthropic pour analyse : à inscrire au registre RGPD du CFA.
+
+## Mettre à jour les données réglementaires
+
+Tout est dans `config/` — aucune ligne de code à toucher :
+
+- `smic.yaml` → ajouter une ligne dans `smic.historique` à chaque revalorisation du SMIC ; grille SMC HCR niveau I (`hcr.smc_niveau1`) à chaque avenant salaires.
+- `cfi.yaml` → NPEC par formation : `npec_historique` (par date de conclusion et par IDCC, valeurs de la calculatrice AKTO).
+- `aides.yaml` → barèmes de l’aide à l’embauche (par date de conclusion), Agefiph, aide tutorale AKTO HCR.
+
+## Sécurité des documents générés
+
+Chaque génération reçoit un lien aléatoire (`/api/download/<jeton>/<fichier>`) : impossible de deviner le CERFA
+de quelqu’un à partir de son nom. Les fichiers sont supprimés du serveur au bout de 2 h.
+
+## Mettre en ligne
+
+Render détecte le `Dockerfile` (qui installe aussi Tesseract pour l’OCR et antiword pour les .doc) ;
+chaque `git push` sur `main` redéploie le site.

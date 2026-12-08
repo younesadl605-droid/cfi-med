@@ -1,0 +1,70 @@
+# Aides au contrat d'apprentissage — MAJ 08/12/2026
+# Sources : décret n°2026-168 du 6/03/2026 (aide exceptionnelle), art. L6243-1 C. trav. (aide unique),
+# calculatrice AKTO (dataroom, relevée le 08/12/2026), Agefiph.
+# Les montants sont des MAXIMUMS pour la 1re année d'exécution, versés mensuellement par l'ASP.
+
+aide_embauche:
+  # Proratisation au jour près pour les contrats < 365 jours conclus depuis le 01/11/2025
+  prorata_jours_depuis: "2025-11-01"
+  handicap: 6000          # apprenti RQTH (niveau ≤ 7)
+  periodes:
+    # Aide unique + aide exceptionnelle 2025 (contrats conclus du 24/02/2025 au 31/12/2025)
+    - id: "2025"
+      conclu_du: "2025-02-24"
+      conclu_au: "2025-12-31"
+      moins_250: {"3": 5000, "4": 5000, "5": 5000, "6": 5000, "7": 5000}
+      plus_250_quota: {"3": 2000, "4": 2000, "5": 2000, "6": 2000, "7": 2000}
+      handicap_niveau_max: 7
+    # Aide unique seule (contrats conclus du 01/01/2026 au 07/03/2026)
+    - id: "2026-unique"
+      conclu_du: "2026-01-01"
+      conclu_au: "2026-03-07"
+      moins_250: {"3": 5000, "4": 5000}
+      plus_250_quota: {}
+      handicap_niveau_max: 4
+    # Aide unique + aide exceptionnelle (décret 2026-168) : conclus depuis le 08/03/2026,
+    # début d'exécution AVANT le 01/01/2027
+    - id: "2026-exceptionnelle"
+      conclu_du: "2026-03-08"
+      conclu_au: "2099-12-31"
+      debut_avant: "2027-01-01"
+      moins_250: {"3": 5000, "4": 5000, "5": 4500, "6": 2000, "7": 2000}
+      plus_250_quota: {"3": 2000, "4": 2000, "5": 1500, "6": 750, "7": 750}
+      handicap_niveau_max: 7
+  # Contrat conclu depuis le 08/03/2026 mais qui DÉMARRE en 2027 : seule l'aide unique
+  # (art. L6243-1, < 250 salariés, niveau ≤ 4) est garantie à ce jour. Budget 2027 non voté.
+  debut_2027_aide_unique:
+    moins_250: {"3": 5000, "4": 5000}
+    handicap_niveau_max: 4
+
+# Aide Agefiph à l'embauche d'un apprenti en situation de handicap (contrats débutant depuis le 01/08/2024)
+agefiph:
+  cdi: 3000
+  cdd_min_mois: 6
+  cdd_fixe: 100
+  cdd_par_mois: 66.6667   # 200/3 € par mois de contrat
+  cdd_max: 2500
+
+# AKTO — aide à l'exercice de la fonction tutorale (EFT), branche HCR (IDCC 1979)
+# Dispositions en vigueur à compter du 02/01/2026
+eft_hcr:
+  depuis: "2026-01-02"
+  montant_mensuel: 230
+  mois_titre_eligible: 6      # TFP Commis de cuisine, Cuisinier, Serveur, Barman
+  mois_rqth: 12               # apprenti travailleur handicapé (tous diplômes)
+
+# Participation obligatoire de l'employeur au coût de formation (contrats conclus depuis le 01/07/2025)
+participation_employeur:
+  depuis: "2025-07-01"
+  niveau_min: 6
+  montant: 750
+
+# Majorations des heures supplémentaires (au-delà de 35 h)
+heures_sup:
+  hcr:      # CCN HCR : 36e–39e h +10 %, 40e–43e h +20 %, au-delà +50 %
+    - {de: 35, a: 39, taux: 0.10}
+    - {de: 39, a: 43, taux: 0.20}
+    - {de: 43, a: 48, taux: 0.50}
+  legal:    # Code du travail (à défaut d'accord) : 8 premières heures +25 %, au-delà +50 %
+    - {de: 35, a: 43, taux: 0.25}
+    - {de: 43, a: 48, taux: 0.50}

@@ -1,10 +1,21 @@
-# SMIC + grilles apprentissage (notice 10103 / Code du travail + avenant HCR n°35)
-# Source service-public / AKTO — MAJ 2026
+# SMIC + grilles apprentissage (notice 10103 / Code du travail + avenants HCR)
+# MAJ 08/12/2026 — sources : service-public.fr, code.travail.gouv.fr, AKTO, avenants HCR 33/35/36
 
 smic:
-  mensuel_brut: 1867.02
+  # SMIC en vigueur aujourd'hui (utilisé par défaut quand aucune date n'est connue)
+  mensuel_brut: 1897.35
+  horaire_brut: 12.51
   annee_reference: 2026
-  note: "Si votre fiche utilise un autre SMIC, override dans le formulaire."
+  note: "Le SMIC retenu pour le CERFA est celui en vigueur à la date de conclusion du contrat. Override possible dans le formulaire."
+  # Historique daté (métropole + DOM hors Mayotte). Ajouter une ligne à chaque revalorisation.
+  historique:
+    - {depuis: "2024-11-01", horaire: 11.88, mensuel: 1801.80}
+    - {depuis: "2026-01-01", horaire: 12.02, mensuel: 1823.03}   # décret n°2025-1228 du 17/12/2025
+    - {depuis: "2026-06-01", horaire: 12.31, mensuel: 1867.02}   # revalorisation automatique +2,41 %
+    - {depuis: "2026-12-01", horaire: 12.51, mensuel: 1897.35}   # décret n°2026-1082 du 25/11/2026 (+1,6 %)
+
+# Heures mensuelles de référence (35 h)
+heures_mensuelles: 151.67
 
 # % du SMIC par âge et année d'EXÉCUTION du contrat (pas l'année de formation)
 legal:
@@ -15,8 +26,8 @@ legal:
   - {age_min: 26, age_max: 99, pct: [100, 100, 100]}
 
 # Avenant HCR n°35 du 27/02/2025 — applicable depuis 01/08/2025 (IDCC 1979)
-# Grille plus favorable que le Code du travail : appliquée auto si IDCC = 1979
-# % du max(SMIC, SMC) — apprentis classés niveau I (éch. 1/2/3 selon année)
+# % du minimum conventionnel (SMC) du NIVEAU I, échelon = année d'exécution
+# (1re année → échelon 1, 2e → échelon 2, 3e → échelon 3), ou du SMIC s'il est plus favorable.
 hcr:
   idcc: "1979"
   avenant: "n°35 du 27/02/2025 (applicable 01/08/2025)"
@@ -26,6 +37,8 @@ hcr:
     - {age_min: 18, age_max: 20, pct: [45, 55, 71]}
     - {age_min: 21, age_max: 25, pct: [55, 70, 82]}
     - {age_min: 26, age_max: 99, pct: [100, 100, 100]}
-  # SMC mensuel (35h) — si > SMIC, base = SMC ; sinon SMIC
-  smc_mensuel: 1867.02
-  note: "Toujours retenir le plus favorable entre grille légale et HCR (déjà le cas car HCR > légal)."
+  # Taux horaires SMC niveau I [échelon 1, échelon 2, échelon 3], datés
+  smc_niveau1:
+    - {depuis: "2024-12-01", horaire: [12.00, 12.08, 12.18], source: "avenant n°33 du 19/06/2024"}
+    - {depuis: "2026-11-01", horaire: [12.31, 12.37, 12.47], source: "avenant n°36 du 4/06/2026 (étendu 12/10/2026)"}
+  note: "Base = max(SMIC, SMC niveau I de l'échelon de l'année). Depuis le 01/12/2026, le SMIC (12,51 €) dépasse les 3 échelons → base SMIC."

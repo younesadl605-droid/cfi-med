@@ -2,19 +2,50 @@
 from __future__ import annotations
 
 import re
+import secrets
 import shutil
+import time
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from app.config_loader import GENERATED_DIR, cfi_config, codes_config, smic_config
+from app.config_loader import GENERATED_DIR, cfi_config, codes_config, load_yaml, smic_config
 from app.docx_generators import generate_convention, generate_mandat
 from app.fill_cerfa import data_from_dates, generate_cerfa
-from app.remuneration import calculer_remuneration, is_idcc_hcr
+from app.remuneration import calculer_remuneration, is_idcc_hcr, smic_au, smic_historique
 
 OUTPUTS_DIR = Path(__file__).resolve().parent.parent / "outputs"
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+# Durée de conservation des documents générés (données personnelles : NIR, adresses…)
+OUTPUTS_TTL_SECONDS = 2 * 3600
+
+
+def purge_outputs(max_age: int = OUTPUTS_TTL_SECONDS) -> int:
+    """Supprime les dossiers de sortie plus vieux que max_age secondes."""
+    now = time.time()
+    n = 0
+    for path in OUTPUTS_DIR.iterdir():
+        if path.name.startswith("."):
+            continue
+        try:
+            if now - path.stat().st_mtime > max_age:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+                n += 1
+        except OSError:
+            pass
+    for path in GENERATED_DIR.iterdir():
+        if path.is_dir() and now - path.stat().st_mtime > max_age:
+            shutil.rmtree(path, ignore_errors=True)
+    return n
+
+
+def _smic_override(p: dict[str, Any]) -> float | None:
+    raw = str(p.get("smic_val") or "").replace(",", ".").strip()
+    try:
+        return float(raw) if raw else None
+    except ValueError:
+        return None
 
 
 def parse_date(val: Any, default: date | None = None) -> date:
@@ -54,7 +85,11 @@ def meta() -> dict[str, Any]:
         "defaults": cfi.get("defaults") or {},
         "formations": forms,
         "codes": codes_config(),
-        "smic": (smic_config().get("smic") or {}).get("mensuel_brut", 1823.03),
+        "smic": smic_au(date.today()),
+        "smic_historique": [
+            {"depuis": d.isoformat(), "horaire": h, "mensuel": m} for d, h, m in smic_historique()
+        ],
+        "aides": load_yaml("aides"),
     }
 
 
@@ -64,7 +99,6 @@ def compute_remu(payload: dict[str, Any]) -> dict[str, Any]:
     fin = parse_date(payload.get("d_fin"))
     idcc = str(payload.get("employeur_idcc") or "")
     use_hcr = bool(payload.get("use_hcr")) or is_idcc_hcr(idcc)
-    smic = payload.get("smic_val")
     grille = calculer_remuneration(
         date_naissance=dn,
         date_debut=debut,
@@ -72,14 +106,28 @@ def compute_remu(payload: dict[str, Any]) -> dict[str, Any]:
         use_hcr=use_hcr,
         idcc=idcc,
         annee_depart=int(payload.get("annee_depart") or 1),
-        smic_override=float(smic) if smic else None,
+        smic_override=_smic_override(payload),
     )
     return {
         "salaire_embauche": round(grille.salaire_embauche, 2),
         "smic_mensuel": grille.smic_mensuel,
         "grille": grille.grille,
         "periodes": [p.as_dict() for p in grille.periodes],
+        "warnings": grille.warnings,
     }
+
+
+def _npec(p: dict[str, Any], d_concl: date) -> float:
+    """NPEC saisi, sinon NPEC de la formation à la date de conclusion."""
+    raw = str(p.get("npec_annuel") or "").replace(",", ".").strip()
+    try:
+        if raw and float(raw) > 0:
+            return float(raw)
+    except ValueError:
+        pass
+    from app.cout import npec_pour
+
+    return npec_pour(p.get("formation_key"), d_concl, p.get("employeur_idcc")) or 0.0
 
 
 def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
@@ -111,7 +159,7 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         use_hcr=use_hcr,
         idcc=idcc,
         annee_depart=int(p.get("annee_depart") or 1),
-        smic_override=float(p["smic_val"]) if p.get("smic_val") else None,
+        smic_override=_smic_override(p),
     )
 
     siret = re.sub(r"\D", "", str(p.get("employeur_siret") or ""))
@@ -196,29 +244,34 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         "formation_fin": d_exam,
         "contrat_debut": d_debut,
         "contrat_fin": d_fin,
-        "npec_annuel": float(p.get("npec_annuel") or 0),
+        "npec_annuel": _npec(p, d_concl),
         "opco": str(p.get("opco") or "AKTO"),
         "date_signature": d_concl.strftime("%d/%m/%Y"),
         "fait_a": "Marseille",
     }
 
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", f"{app_nom}_{app_prenom}")
-    out_dir = GENERATED_DIR / slug
+    purge_outputs()
+    # Jeton aléatoire : les liens de téléchargement ne sont pas devinables à partir du nom.
+    token = secrets.token_urlsafe(16)
+    out_dir = GENERATED_DIR / token
     out_dir.mkdir(parents=True, exist_ok=True)
+    pub_dir = OUTPUTS_DIR / token
+    pub_dir.mkdir(parents=True, exist_ok=True)
     cerfa_path = generate_cerfa(data, grille, out_dir / f"CERFA_{slug}.pdf")
     conv_path = generate_convention(data, out_dir / f"CONVENTION_{slug}.docx")
     mandat_path = generate_mandat(data, out_dir / f"MANDAT_{slug}.docx")
 
     pub = {
-        "cerfa": OUTPUTS_DIR / cerfa_path.name,
-        "convention": OUTPUTS_DIR / conv_path.name,
-        "mandat": OUTPUTS_DIR / mandat_path.name,
+        "cerfa": pub_dir / cerfa_path.name,
+        "convention": pub_dir / conv_path.name,
+        "mandat": pub_dir / mandat_path.name,
     }
     shutil.copy2(cerfa_path, pub["cerfa"])
     shutil.copy2(conv_path, pub["convention"])
     shutil.copy2(mandat_path, pub["mandat"])
 
-    zip_path = OUTPUTS_DIR / f"CFI_{slug}.zip"
+    zip_path = pub_dir / f"CFI_{slug}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(pub["cerfa"], pub["cerfa"].name)
         zf.write(pub["convention"], pub["convention"].name)
@@ -231,25 +284,28 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         doc = fitz.open(cerfa_path)
         if len(doc) > 1:
             pix = doc[1].get_pixmap(matrix=fitz.Matrix(1.2, 1.2))
-            prev = OUTPUTS_DIR / f"APERCU_CERFA_p2_{slug}.png"
+            prev = pub_dir / f"APERCU_CERFA_p2_{slug}.png"
             pix.save(prev)
             preview = prev.name
         doc.close()
     except Exception:
         pass
 
+    shutil.rmtree(out_dir, ignore_errors=True)
+    rel = lambda name: f"{token}/{name}" if name else ""  # noqa: E731
     return {
         "slug": slug,
         "files": {
-            "zip": zip_path.name,
-            "cerfa": pub["cerfa"].name,
-            "convention": pub["convention"].name,
-            "mandat": pub["mandat"].name,
-            "preview": preview,
+            "zip": rel(zip_path.name),
+            "cerfa": rel(pub["cerfa"].name),
+            "convention": rel(pub["convention"].name),
+            "mandat": rel(pub["mandat"].name),
+            "preview": rel(preview),
         },
         "remuneration": {
             "salaire_embauche": round(grille.salaire_embauche, 2),
             "grille": grille.grille,
             "periodes": [x.as_dict() for x in grille.periodes],
         },
+        "warnings": grille.warnings,
     }
