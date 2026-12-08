@@ -168,7 +168,7 @@ def test_lecture_ia_client_simule(tmp_path):
         "a_verifier": ["apprenti_nir"], "documents": ["fiche de renseignements"],
     })
     d = extraire_avec_ia([(autre, autre.name)], client=fake)
-    assert fake.appel["tool_choice"]["name"] == "remplir_dossier"
+    assert fake.appel["tools"][0]["name"] == "remplir_dossier" and fake.appel["tool_choice"] == {"type": "auto"}
     assert d["employeur_siret"] == "88066680400011"
     assert d["apprenti_dn"] == "2007-02-03" and d["apprenti_sexe"] == "F"
     assert d["apprenti_nir"] == "2070213055123" and "maitre_nom" not in d
@@ -209,3 +209,18 @@ def test_api_extract_avec_ia_simulee(monkeypatch, tmp_path):
     assert j["demo"]["employeur_siret"] == "88066680400011"
     assert j["demo"]["maitre_nom"] == "WILL"  # valeur de la fiche CFI conservée
     assert j["a_verifier"] == [] and j["ia"]["utilisee"]  # le doute IA porte sur une valeur non retenue
+
+
+def test_lecture_ia_json_en_texte(tmp_path):
+    """Si le modèle répond en texte JSON au lieu d'appeler l'outil, on le lit quand même."""
+    doc = tmp_path / "a.txt"
+    doc.write_text("Apprenti : Paul DURAND")
+
+    class _TexteClient(_FakeClient):
+        def create(self, **kw):
+            self.appel = kw
+            bloc = SimpleNamespace(type="text", text='Voici : {"apprenti_nom": "DURAND", "apprenti_prenom": "Paul", "a_verifier": [], "documents": []}')
+            return SimpleNamespace(content=[bloc], usage=None)
+
+    d = extraire_avec_ia([(doc, doc.name)], client=_TexteClient({}))
+    assert d["apprenti_nom"] == "DURAND" and d["apprenti_prenom"] == "Paul"

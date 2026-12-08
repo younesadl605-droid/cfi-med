@@ -11,6 +11,7 @@ Elle répond via un « outil » au schéma imposé → JSON aux clés exactes du
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 from pathlib import Path
@@ -239,7 +240,8 @@ def extraire_avec_ia(fichiers: list[tuple[Path, str]], client: Any = None) -> di
     blocs, warn = construire_contenu(fichiers)
     if not any(b["type"] != "text" or not b["text"].startswith("--- Document") for b in blocs):
         return {"_source": "ia", "_warnings": warn or ["Aucun document exploitable."]}
-    blocs.append({"type": "text", "text": "Remplis le dossier d'apprentissage à partir de ces documents."})
+    blocs.append({"type": "text", "text": "Remplis le dossier d'apprentissage à partir de ces documents "
+                  "en appelant obligatoirement l'outil remplir_dossier (une seule fois, sans autre texte)."})
 
     if client is None:
         import anthropic
@@ -255,10 +257,19 @@ def extraire_avec_ia(fichiers: list[tuple[Path, str]], client: Any = None) -> di
             "description": "Remplit le formulaire du contrat d'apprentissage avec les informations trouvées.",
             "input_schema": _schema(),
         }],
-        tool_choice={"type": "tool", "name": "remplir_dossier"},
+        # Certains modèles refusent tool_choice "tool"/"any" : on laisse "auto" et on exige l'outil dans la consigne.
+        tool_choice={"type": "auto"},
         messages=[{"role": "user", "content": blocs}],
     )
     raw = next((b.input for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
+    if raw is None:  # secours : JSON renvoyé en texte
+        texte = "".join(getattr(b, "text", "") for b in msg.content if getattr(b, "type", "") == "text")
+        m = re.search(r"\{.*\}", texte, re.S)
+        if m:
+            try:
+                raw = json.loads(m.group(0))
+            except ValueError:
+                raw = None
     if not isinstance(raw, dict):
         return {"_source": "ia", "_warnings": warn + ["L'IA n'a pas renvoyé de réponse exploitable."]}
 
