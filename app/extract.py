@@ -550,6 +550,227 @@ def _is_cerfa_fillable(pdf_path: Path | str) -> bool:
         return False
 
 
+# ─── Fiches CFI remplissables (fiche candidat / fiche employeur) ───────────
+# Les champs des fiches portent les noms du site : lecture exacte, sans IA.
+# PDF : champs AcroForm (cases = codes CERFA). Word : signets nommés comme le champ
+# dans chaque zone de saisie, cases à cocher avec une étiquette « cle=valeur ».
+
+FICHE_CFI_TEXTE = [
+    "apprenti_nom", "apprenti_nom_usage", "apprenti_prenom", "apprenti_commune_naissance", "apprenti_num_voie",
+    "apprenti_voie", "apprenti_complement", "apprenti_cp", "apprenti_commune", "apprenti_tel", "apprenti_mail",
+    "apprenti_intitule_diplome", "rep_num_voie", "rep_voie", "rep_cp", "rep_commune", "rep_tel", "rep_mail",
+    "employeur_denomination", "employeur_enseigne", "employeur_ape", "employeur_effectif", "employeur_num_voie",
+    "employeur_voie", "employeur_complement", "employeur_cp", "employeur_commune", "employeur_tel", "employeur_mail",
+    "convention_collective", "caisse_retraite", "prevoyance", "opco", "employeur_representant", "employeur_qualite",
+    "maitre_nom", "maitre_prenom", "maitre_tel", "maitre_mail", "maitre_emploi", "maitre_diplome", "maitre_experience",
+    "formation_autre", "titre_sejour_type", "titre_sejour_numero", "france_travail_id",
+]
+FICHE_CFI_CODES = [
+    "formation_key", "apprenti_sexe", "apprenti_nationalite", "apprenti_regime_social", "apprenti_situation_avant",
+    "apprenti_derniere_classe", "apprenti_diplome_eleve", "contrat_mode", "employeur_type", "employeur_specifique",
+    "maitre_niveau_diplome",
+]
+FICHE_CFI_OUINON = ["apprenti_rqth", "aide_deja_percue", "machines_dangereuses", "dernier_diplome_obtenu",
+                    "contrat_precedent", "maitre_permis_former"]
+FICHE_CFI_DATES = {"apprenti_dn": "apprenti_dn", "maitre_dn": "maitre_dn", "d_debut": "d_debut", "d_fin": "d_fin",
+                   "d_concl": "d_concl", "titre_sejour_fin": "titre_sejour_fin"}
+
+
+def _date_souple(s: str) -> date | None:
+    """12/05/2008, 12-05-2008, 12 05 2008, 12052008, 12/05/08, 2008-05-12."""
+    s = (s or "").strip()
+    if not s:
+        return None
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    else:
+        g = re.findall(r"\d+", s)
+        if len(g) == 1 and len(g[0]) == 8:
+            g = [g[0][:2], g[0][2:4], g[0][4:]]
+        if len(g) != 3:
+            return None
+        d, mo, y = int(g[0]), int(g[1]), int(g[2])
+        if y < 100:
+            y += 2000 if y <= date.today().year % 100 + 5 else 1900
+    try:
+        return date(y, mo, d)
+    except ValueError:
+        return None
+
+
+def _montant(s: str) -> str:
+    m = re.search(r"\d+(?:[.,]\d{1,2})?", (s or "").replace(" ", ""))
+    return m.group(0).replace(",", ".") if m else ""
+
+
+def _fiche_cfi_vers_site(raw: dict[str, str], choix: dict[str, list[str]], cases: set[str], kind: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"_source": "fiche_cfi", "_kind": kind, "_warnings": []}
+    txt = {k: re.sub(r"[ \t]+", " ", (v or "")).strip() for k, v in raw.items()}
+
+    for k in FICHE_CFI_TEXTE:
+        if txt.get(k):
+            out[k] = txt[k]
+    for k in FICHE_CFI_CODES:
+        vals = choix.get(k) or []
+        if vals:
+            out[k] = vals[0]
+            if len(vals) > 1:
+                out["_warnings"].append(f"Fiche {kind} : plusieurs cases cochées pour « {k} », la première est retenue.")
+    for k in FICHE_CFI_OUINON:
+        vals = choix.get(k) or []
+        if vals:
+            out[k] = vals[0] == "oui"
+    for src, dest in FICHE_CFI_DATES.items():
+        if txt.get(src):
+            d = _date_souple(txt[src])
+            if d:
+                out[dest] = d
+            else:
+                out["_warnings"].append(f"Fiche {kind} : date illisible pour « {src} » ({txt[src]}).")
+
+    if txt.get("apprenti_nir"):
+        out["apprenti_nir"] = _clean_nir(txt["apprenti_nir"])
+    if txt.get("employeur_siret"):
+        out["employeur_siret"] = _clean_siret(txt["employeur_siret"])
+    if txt.get("employeur_idcc"):
+        idcc = re.sub(r"\D", "", txt["employeur_idcc"])
+        if idcc:
+            out["employeur_idcc"] = idcc.zfill(4)
+    if txt.get("apprenti_dept_naissance"):
+        dep = re.sub(r"\s", "", txt["apprenti_dept_naissance"]).upper()
+        out["apprenti_dept_naissance"] = dep.zfill(2) if dep.isdigit() else dep
+    pays = txt.get("apprenti_pays_naissance", "")
+    if pays and not re.fullmatch(r"(?i)france|fr", pays) and out.get("apprenti_commune_naissance"):
+        if pays.lower() not in out["apprenti_commune_naissance"].lower():
+            out["apprenti_commune_naissance"] = f"{out['apprenti_commune_naissance']} ({pays})"
+    elif pays and not re.fullmatch(r"(?i)france|fr", pays):
+        out["apprenti_commune_naissance"] = pays
+    for k in ("contrat_duree_h", "contrat_duree_min"):
+        if txt.get(k):
+            n = re.sub(r"\D", "", txt[k])
+            if n:
+                out[k] = n
+    for k in ("avantage_nourriture", "avantage_logement", "salaire_brut_prevu"):
+        if txt.get(k) and _montant(txt[k]):
+            out[k] = _montant(txt[k])
+    if txt.get("rep_nom") or txt.get("rep_prenom"):
+        out["rep_nom"] = " ".join(x for x in (txt.get("rep_nom", "").upper(), txt.get("rep_prenom", "")) if x)
+    if out.get("apprenti_intitule_diplome"):
+        code = code_diplome_depuis_texte(out["apprenti_intitule_diplome"])
+        if code:
+            out["apprenti_dernier_diplome"] = code
+    if out.get("maitre_niveau_diplome") is None and out.get("maitre_diplome"):
+        niv = code_niveau_maitre(out["maitre_diplome"])
+        if niv:
+            out["maitre_niveau_diplome"] = niv
+    if out.get("formation_key") == "autre":
+        out.pop("formation_key")
+        out["_warnings"].append(f"Fiche {kind} : formation « autre » ({txt.get('formation_autre') or 'non précisée'}) à choisir à la main.")
+    if out.get("apprenti_nationalite") == "3":
+        out["_warnings"].append("Candidat hors UE : vérifie le titre de séjour autorisant à travailler"
+                                + (f" ({txt['titre_sejour_type']})" if txt.get("titre_sejour_type") else "") + ".")
+    if choix.get("prec_issue") == ["rompu"]:
+        out["_warnings"].append("Le candidat a déjà eu un contrat d'apprentissage rompu : vérifie la situation avant contrat (code 8 ?) et la rémunération.")
+    if kind == "employeur" and out.get("maitre_nom") and not out.get("employeur_representant"):
+        if choix.get("maitre_est_employeur") == ["oui"]:
+            out["employeur_representant"] = f"{out.get('maitre_prenom', '')} {out['maitre_nom']}".strip()
+    out["_fields_lus"] = sum(1 for k in out if not k.startswith("_"))
+    if not out["_warnings"]:
+        out.pop("_warnings")
+    return out
+
+
+def _fiche_cfi_kind_pdf(doc: "fitz.Document") -> str | None:
+    subj = (doc.metadata or {}).get("subject") or ""
+    if subj.startswith("cfi-fiche:"):
+        return subj.split(":", 1)[1] or "?"
+    return None
+
+
+def extract_fiche_cfi_pdf(pdf_path: Path | str) -> dict[str, Any] | None:
+    doc = fitz.open(pdf_path)
+    try:
+        kind = _fiche_cfi_kind_pdf(doc)
+        raw: dict[str, str] = {}
+        choix: dict[str, list[str]] = {}
+        cases: set[str] = set()
+        noms: set[str] = set()
+        for page in doc:
+            for w in page.widgets() or []:
+                name = w.field_name or ""
+                noms.add(name)
+                t = w.field_type_string
+                if t == "Text":
+                    if w.field_value:
+                        raw[name] = str(w.field_value)
+                elif t == "RadioButton":
+                    on = w.on_state()
+                    val = w.field_value
+                    if on and on not in ("Off", False) and val not in (None, "", "Off", False) and str(val) in (str(on), "True"):
+                        if str(on) not in choix.setdefault(name, []):
+                            choix[name].append(str(on))
+                elif t == "CheckBox":
+                    if w.field_value not in (None, "", "Off", False):
+                        cases.add(name)
+        if not kind:
+            if not {"apprenti_nom", "formation_key"} <= noms:
+                return None
+            kind = "employeur" if "employeur_siret" in noms else "candidat"
+        return _fiche_cfi_vers_site(raw, choix, cases, kind)
+    finally:
+        doc.close()
+
+
+def extract_fiche_cfi_docx(docx_path: Path | str) -> dict[str, Any] | None:
+    import zipfile
+
+    from lxml import etree
+
+    W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+    ns = {"w": W, "w14": W14}
+    with zipfile.ZipFile(docx_path) as z:
+        try:
+            core = z.read("docProps/core.xml").decode("utf-8", "ignore")
+        except KeyError:
+            core = ""
+        xml = z.read("word/document.xml")
+    m = re.search(r"cfi-fiche:(\w+)", core)
+    root = etree.fromstring(xml)
+    tags = root.xpath("//w:sdt/w:sdtPr/w:tag/@w:val", namespaces=ns)
+    if not m and not any(str(t).startswith("formation_key=") for t in tags):
+        return None
+    kind = m.group(1) if m else ("employeur" if root.xpath("//w:bookmarkStart[@w:name='employeur_siret']", namespaces=ns) else "candidat")
+
+    raw: dict[str, str] = {}
+    for bm in root.xpath("//w:bookmarkStart", namespaces=ns):
+        name = bm.get(f"{{{W}}}name") or ""
+        if not name or name.startswith("_"):
+            continue
+        tc = bm.xpath("ancestor::w:tc[1]", namespaces=ns)
+        if not tc:
+            continue
+        paras = ["".join(p.xpath(".//w:t/text()", namespaces=ns)) for p in tc[0].xpath("./w:p", namespaces=ns)]
+        val = "\n".join(x for x in paras if x.strip()).strip()
+        if val:
+            raw[name] = val
+
+    choix: dict[str, list[str]] = {}
+    cases: set[str] = set()
+    for sdt in root.xpath("//w:sdt[w:sdtPr/w14:checkbox]", namespaces=ns):
+        tag = (sdt.xpath("./w:sdtPr/w:tag/@w:val", namespaces=ns) or sdt.xpath("./w:sdtPr/w:alias/@w:val", namespaces=ns) or [""])[0]
+        checked = (sdt.xpath("./w:sdtPr/w14:checkbox/w14:checked/@w14:val", namespaces=ns) or ["0"])[0]
+        if checked.lower() not in ("1", "true", "on"):
+            continue
+        if "=" in tag:
+            k, v = tag.split("=", 1)
+            choix.setdefault(k, []).append(v)
+        elif tag:
+            cases.add(tag)
+    return _fiche_cfi_vers_site(raw, choix, cases, kind)
+
+
 # ─── Fiche récapitulative CFI ─────────────────────────────────────────────
 
 
@@ -1356,7 +1577,7 @@ def extract_doc_text(doc_path: Path | str) -> str:
 
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".tif", ".tiff", ".bmp"}
-EXACT_SOURCES = {"cerfa_fillable", "fiche_recap"}
+EXACT_SOURCES = {"cerfa_fillable", "fiche_recap", "fiche_cfi"}
 
 # ─── API publique ─────────────────────────────────────────────────────────
 
@@ -1385,6 +1606,9 @@ def extract_file(path: Path | str, original_name: str = "") -> dict[str, Any]:
 
     try:
         if suffix == ".pdf":
+            fiche = extract_fiche_cfi_pdf(path)
+            if fiche is not None:
+                return _finish(fiche, f"Fiche {fiche['_kind']} CFI (lecture exacte)")
             if _is_cerfa_fillable(path):
                 return _finish(extract_cerfa_fillable(path), "CERFA rempli (lecture exacte)")
             text, ocr = extract_pdf_text_or_ocr(path)
@@ -1399,6 +1623,9 @@ def extract_file(path: Path | str, original_name: str = "") -> dict[str, Any]:
 
         if suffix in (".docx", ".doc", ".odt", ".txt", ".rtf"):
             if suffix == ".docx":
+                fiche = extract_fiche_cfi_docx(path)
+                if fiche is not None:
+                    return _finish(fiche, f"Fiche {fiche['_kind']} CFI Word (lecture exacte)")
                 text = extract_docx_text(path)
             elif suffix == ".doc":
                 text = extract_doc_text(path)
@@ -1428,7 +1655,7 @@ def extract_file(path: Path | str, original_name: str = "") -> dict[str, Any]:
 
 
 def merge_extractions(parts: list[dict[str, Any]]) -> dict[str, Any]:
-    priority = {"cerfa_fillable": 0, "fiche_recap": 1, "ia": 2}
+    priority = {"cerfa_fillable": 0, "fiche_cfi": 1, "fiche_recap": 1, "ia": 2}
     ordered = sorted(parts, key=lambda d: priority.get(d.get("_source", ""), 9))
     merged: dict[str, Any] = {"_sources": [], "_warnings": []}
     meta = {"_source", "_filename", "_fields_lus", "_text_preview", "_kind", "_error", "_warnings", "_sources",
@@ -1448,7 +1675,7 @@ def merge_extractions(parts: list[dict[str, Any]]) -> dict[str, Any]:
         for k, v in part.items():
             if k in meta or v in (None, ""):
                 continue
-            if k in locked and src_type not in ("cerfa_fillable", "fiche_recap"):
+            if k in locked and src_type not in ("cerfa_fillable", "fiche_cfi", "fiche_recap"):
                 continue
             if k in merged and src_type not in priority:
                 continue  # les règles ne remplacent jamais une valeur déjà trouvée

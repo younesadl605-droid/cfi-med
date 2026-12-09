@@ -191,4 +191,16 @@ def api_download(token: str, name: str):
     )
 
 
+FICHES_DIR = ROOT / "modeles" / "fiches"
+
+
+@app.get("/api/fiches/{name}")
+def api_fiche_vierge(name: str):
+    """Fiches candidat / employeur vierges (PDF remplissable ou Word) à envoyer aux candidats et entreprises."""
+    fiches = {f.name: f for f in FICHES_DIR.glob("Fiche_*_CFI.*")}
+    if name not in fiches:
+        raise HTTPException(404, "Fiche introuvable.")
+    return FileResponse(fiches[name], filename=name, media_type=_MEDIA.get(fiches[name].suffix, "application/octet-stream"))
+
+
 app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")

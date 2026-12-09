@@ -147,6 +147,20 @@ def _participation(p: dict[str, Any], d_concl: date) -> float:
     return 0.0
 
 
+
+def _bool(v) -> bool:
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "oui", "on", "yes")
+    return bool(v)
+
+
+def _montant(v) -> float:
+    try:
+        return max(0.0, round(float(str(v).replace(",", ".").replace(" ", "")), 2)) if v not in (None, "") else 0.0
+    except ValueError:
+        return 0.0
+
+
 def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
     app_nom = str(p.get("apprenti_nom") or "").strip().upper()
     app_prenom = str(p.get("apprenti_prenom") or "").strip()
@@ -251,7 +265,10 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         "contrat_mode": str(p.get("contrat_mode") or "1"),
         "contrat_duree_h": str(int(p.get("contrat_duree_h") or 35)),
         "contrat_duree_min": f"{int(p.get('contrat_duree_min') or 0):02d}",
-        "machines_dangereuses": False,
+        "machines_dangereuses": _bool(p.get("machines_dangereuses")),
+        "caisse_retraite": str(p.get("caisse_retraite") or ""),
+        "avantage_nourriture": _montant(p.get("avantage_nourriture")),
+        "avantage_logement": _montant(p.get("avantage_logement")),
         "diplome_intitule": str(p.get("diplome_intitule") or ""),
         "diplome_rncp": str(p.get("diplome_rncp") or ""),
         "diplome_code": str(p.get("diplome_code") or ""),

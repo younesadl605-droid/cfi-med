@@ -14,6 +14,15 @@ génération CERFA 10103*14 + convention + mandat.
 
 Le formulaire est sauvegardé automatiquement dans l’onglet du navigateur (effacé à sa fermeture).
 
+## Fiches candidat et employeur
+
+`modeles/fiches/` contient la **fiche candidat** et la **fiche employeur** du CFI, en PDF remplissable et en Word
+(téléchargeables depuis l'onglet Import). Leurs champs portent les noms du site et leurs cases les codes du CERFA :
+une fiche remplie (PDF ou Word) est lue **à l'identique, sans IA**. Une fiche imprimée puis scannée passe par l'IA.
+
+Pour les modifier : éditer `tools/fiches/spec.py` (contenu unique des deux formats), puis
+`python3 tools/fiches/build.py modeles/fiches` (Python + reportlab, Node + docx).
+
 ## Lancer en local
 
 ```bash

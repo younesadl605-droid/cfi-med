@@ -282,3 +282,57 @@ def test_fiche_soualah_codes_parcours():
     assert d["apprenti_derniere_classe"] == "41"   # « interruption en classe de 3ème »
     assert d["apprenti_diplome_eleve"] == "13"     # « Obtenu : aucun »
     assert d["maitre_niveau_diplome"] == "3"       # maître titulaire d'un CAP
+
+
+# ─── Fiches CFI remplissables (candidat / employeur) ─────────────────────────
+from pathlib import Path as _P  # noqa: E402
+
+_DATA = _P(__file__).parent / "data"
+
+
+def test_fiche_candidat_pdf_lecture_exacte():
+    from app.extract import extract_file
+
+    d = extract_file(_DATA / "fiche_candidat_remplie.pdf")
+    assert d["_source"] == "fiche_cfi" and d["_exact"] and d["_kind"] == "candidat"
+    assert d["apprenti_nom"] == "BENALI" and d["apprenti_sexe"] == "M"
+    assert str(d["apprenti_dn"]) == "2008-03-14"
+    assert d["apprenti_nir"] == "1080399352123"          # 15 chiffres saisis → 13 sans la clé
+    assert d["apprenti_nationalite"] == "3" and d["apprenti_derniere_classe"] == "01"
+    assert d["apprenti_diplome_eleve"] == "33" and d["apprenti_dernier_diplome"] == "33"
+    assert d["apprenti_rqth"] is False
+    assert d["rep_nom"] == "BENALI Karima"
+    assert d["apprenti_commune_naissance"] == "Alger (Algérie)"
+    assert d["formation_key"] == "bac_pro_cuisine"
+    assert any("hors UE" in w for w in d.get("_warnings", []))
+
+
+def test_fiche_employeur_word_lecture_exacte():
+    from app.extract import extract_file
+
+    d = extract_file(_DATA / "fiche_employeur_remplie.docx")
+    assert d["_source"] == "fiche_cfi" and d["_exact"] and d["_kind"] == "employeur"
+    assert d["employeur_siret"] == "43804828200026" and d["employeur_idcc"] == "1979"
+    assert d["contrat_mode"] == "1" and d["employeur_type"] == "12" and d["maitre_niveau_diplome"] == "5"
+    assert d["machines_dangereuses"] is True and d["aide_deja_percue"] is False
+    assert str(d["d_debut"]) == "2026-09-01" and str(d["d_fin"]) == "2028-08-31"
+    assert d["avantage_nourriture"] == "4.22" and d["caisse_retraite"] == "Malakoff Humanis"
+
+
+def test_fiche_employeur_remplie_par_un_autre_logiciel():
+    """PDF rempli hors Acrobat (valeurs posées sur le groupe de cases) : même lecture."""
+    from app.extract import extract_file
+
+    d = extract_file(_DATA / "fiche_employeur_pypdf.pdf")
+    assert d["formation_key"] == "tfp_serveur" and d["contrat_mode"] == "2"
+    assert d["machines_dangereuses"] is False and d["employeur_idcc"] == "1501"
+    assert str(d["d_debut"]) == "2026-10-01"              # « 1/10/26 » accepté
+
+
+def test_date_souple():
+    from app.extract import _date_souple
+
+    assert str(_date_souple("14032008")) == "2008-03-14"
+    assert str(_date_souple("14 03 2008")) == "2008-03-14"
+    assert str(_date_souple("2008-03-14")) == "2008-03-14"
+    assert _date_souple("31/02/2008") is None

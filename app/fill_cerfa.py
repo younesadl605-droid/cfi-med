@@ -181,6 +181,12 @@ def build_fields(d: dict[str, Any], grille: GrilleRemuneration) -> list[dict[str
         _fill_sous(LIGNES[i]["b"], ligne["periode_b"])
 
     euros, cents = format_euros(grille.salaire_embauche)
+    # Avantages en nature (page 2) : nourriture € / repas, logement € / mois
+    for montant, (fe, fc) in ((d.get("avantage_nourriture"), ("Zone de texte 21_75", "Zone de texte 21_76")),
+                              (d.get("avantage_logement"), ("Zone de texte 21_77", "Zone de texte 21_78"))):
+        if montant:
+            ae, ac = format_euros(float(montant))
+            fields.extend([{"field_id": fe, "value": ae}, {"field_id": fc, "value": ac}])
     fields.extend([
         {"field_id": "Zone de texte 8_72", "value": euros},
         {"field_id": "Zone de texte 21_73", "value": cents},

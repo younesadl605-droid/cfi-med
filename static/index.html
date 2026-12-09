@@ -103,7 +103,10 @@
 
   <div id="p-import" class="panel">
     <h2>Importer les documents du dossier</h2>
-    <p class="note" style="margin-top:-.4rem">Fiche récap CFI, CERFA, fiche d’une autre école, Kbis, CV, pièce d’identité, scan ou photo — PDF, Word, ODT, JPG, PNG. Plusieurs fichiers à la fois : ils sont croisés. Tu pourras corriger ensuite, et la saisie manuelle reste possible.</p>
+    <p class="note" style="margin-top:-.4rem">Fiche candidat et fiche employeur CFI (PDF ou Word : lecture exacte, sans IA), fiche récap CFI, CERFA, fiche d’une autre école, Kbis, CV, pièce d’identité, scan ou photo — PDF, Word, ODT, JPG, PNG. Plusieurs fichiers à la fois : ils sont croisés. Tu pourras corriger ensuite, et la saisie manuelle reste possible.</p>
+    <p class="note">Fiches vierges à envoyer :
+      candidat <a href="/api/fiches/Fiche_candidat_CFI.pdf">PDF</a> · <a href="/api/fiches/Fiche_candidat_CFI.docx">Word</a>
+      — employeur <a href="/api/fiches/Fiche_employeur_CFI.pdf">PDF</a> · <a href="/api/fiches/Fiche_employeur_CFI.docx">Word</a></p>
     <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choisir des fichiers">
       <strong>Glisse tes fichiers ici</strong> ou clique pour les choisir
       <ul class="files" id="fileList"></ul>
@@ -196,7 +199,7 @@ function inferNat(dept, commune){
 
 const FIELDS = ["employeur_denomination","employeur_siret","employeur_type","employeur_specifique","employeur_representant",
   "employeur_num_voie","employeur_voie","employeur_complement","employeur_cp","employeur_commune","employeur_ape","employeur_effectif",
-  "employeur_idcc","employeur_tel","employeur_mail","use_hcr",
+  "employeur_idcc","employeur_tel","employeur_mail","use_hcr","caisse_retraite",
   "apprenti_nom","apprenti_nom_usage","apprenti_prenom","apprenti_nir","apprenti_dn","apprenti_sexe","apprenti_dept_naissance",
   "apprenti_commune_naissance","apprenti_nationalite","apprenti_regime_social","apprenti_rqth","apprenti_num_voie","apprenti_voie",
   "apprenti_complement","apprenti_cp","apprenti_commune","apprenti_tel","apprenti_mail","apprenti_situation_avant",
@@ -204,6 +207,7 @@ const FIELDS = ["employeur_denomination","employeur_siret","employeur_type","emp
   "rep_nom","rep_num_voie","rep_voie","rep_cp","rep_commune","rep_mail",
   "maitre_nom","maitre_prenom","maitre_dn","maitre_mail","maitre_emploi","maitre_diplome","maitre_niveau_diplome",
   "contrat_type","contrat_mode","contrat_derogation","annee_depart","d_concl","d_debut","d_fin","d_pratique","contrat_duree_h","contrat_duree_min","smic_val",
+  "avantage_nourriture","avantage_logement","machines_dangereuses",
   "formation_key","diplome_intitule","diplome_rncp","diplome_code","diplome_code_type","formation_heures","formation_heures_distance",
   "d_cfa","d_exam","npec_annuel","opco",
   "effectif_tranche","quota_250","cout_cfa_annuel","charges_patronales_pct","aide_deja_percue"];
@@ -428,6 +432,7 @@ function buildForms(){
     field("employeur_idcc","IDCC","text",'inputmode="numeric" maxlength="4" placeholder="1979 = HCR"'),
     field("employeur_tel","Téléphone","tel"),
     field("employeur_mail","Courriel","email"),
+    field("caisse_retraite","Caisse de retraite complémentaire"),
     field("use_hcr","Grille HCR avenant n°35 (IDCC 1979)","checkbox"),
   ].join("");
   $("g-app").innerHTML = [
@@ -484,6 +489,9 @@ function buildForms(){
     field("contrat_duree_h","Heures / semaine","number",'min="1" max="48"'),
     field("contrat_duree_min","Minutes","number",'min="0" max="59"'),
     field("smic_val","SMIC mensuel brut (€) — vide = automatique","number",'step="0.01"'),
+    field("avantage_nourriture","Avantage nourriture (€ / repas)","number",'step="0.01" min="0"'),
+    field("avantage_logement","Avantage logement (€ / mois)","number",'step="0.01" min="0"'),
+    field("machines_dangereuses","Travaux sur machines dangereuses / risques particuliers","checkbox"),
   ].join("");
   const flab = Object.entries(META.formations).map(([k,f]) => `<option value="${esc(k)}">${esc(f.label)} · RNCP ${esc(f.rncp)}</option>`).join("");
   $("g-form").innerHTML = [
