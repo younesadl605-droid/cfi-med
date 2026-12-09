@@ -170,12 +170,16 @@ def api_generate(payload: dict):
 
 @app.post("/api/calendrier")
 def api_calendrier(payload: dict):
-    """Emploi du temps TFP : 60 jours (jour principal + jours complémentaires répartis)."""
+    """Emploi du temps TFP (jours) ou calendrier d'alternance CAP / Bac (groupe 1 à 4)."""
     from app.calendrier import calculer_calendrier
     from app.pipeline import parse_date
 
     try:
         depart = parse_date(payload.get("depart") or payload.get("d_debut"))
+        if payload.get("groupe"):
+            from app.alternance import calendrier_groupe
+
+            return calendrier_groupe(payload["groupe"], depart, parse_date(payload.get("d_fin"))).as_dict()
         return calculer_calendrier(depart, payload.get("jour_principal") or "", payload.get("jour_complementaire") or "").as_dict()
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e)) from e

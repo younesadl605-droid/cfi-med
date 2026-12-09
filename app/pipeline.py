@@ -11,6 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from app.config_loader import GENERATED_DIR, cfi_config, codes_config, load_yaml, smic_config
+from app.alternance import avec_calendrier_groupe, calendrier_groupe
+from app.alternance import generer_excel as generer_excel_alternance
+from app.alternance import generer_pdf as generer_pdf_alternance
 from app.calendrier import calculer_calendrier, est_tfp, generer_excel_tfp, generer_pdf_edt
 from app.docx_generators import generate_convention, generate_mandat
 from app.fill_cerfa import data_from_dates, generate_cerfa
@@ -91,6 +94,7 @@ def meta() -> dict[str, Any]:
             {"depuis": d.isoformat(), "horaire": h, "mensuel": m} for d, h, m in smic_historique()
         ],
         "aides": load_yaml("aides"),
+        "alternance": {"groupes": (load_yaml("alternance") or {}).get("groupes") or {}},
     }
 
 
@@ -163,6 +167,16 @@ def _montant(v) -> float:
 
 
 
+def calendrier_alternance(p: dict[str, Any], d_debut: date | None = None, d_fin: date | None = None):
+    """Calendrier CAP / Bac Pro si un groupe (1 à 4) est choisi, sinon None (facultatif)."""
+    g = str(p.get("alt_groupe") or "").strip().upper().lstrip("G")
+    if not avec_calendrier_groupe(str(p.get("formation_key") or "")) or g not in {"1", "2", "3", "4"}:
+        return None
+    debut = parse_date(p.get("edt_depart"), d_debut or parse_date(p.get("d_debut")))
+    fin = d_fin or parse_date(p.get("d_fin"))
+    return calendrier_groupe(int(g), debut, fin)
+
+
 def calendrier_tfp(p: dict[str, Any], d_debut: date | None = None):
     """Calendrier TFP si la formation est un TFP et que les deux jours sont choisis, sinon None."""
     jp, jc = str(p.get("edt_jour_principal") or ""), str(p.get("edt_jour_complementaire") or "")
@@ -196,6 +210,11 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
     cal = calendrier_tfp(p, d_debut)
     if cal and cal.jours:
         d_cfa, d_exam = cal.premier, cal.dernier
+    # CAP / Bac Pro : calendrier du groupe choisi → début de formation = 1er jour au CFI
+    # (la fin des épreuves et les heures restent celles saisies)
+    alt = calendrier_alternance(p, d_debut, d_fin)
+    if alt and alt.premier_jour:
+        d_cfa = alt.premier_jour
 
     idcc = str(p.get("employeur_idcc") or "")
     use_hcr = bool(p.get("use_hcr")) or is_idcc_hcr(idcc)
@@ -324,6 +343,10 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         pub["edt_xlsx"] = generer_excel_tfp(cal, app_nom, app_prenom, str(p.get("formation_key")),
                                             out_dir / f"EDT_EMARGEMENTS_{slug}.xlsx")
         pub["edt_pdf"] = generer_pdf_edt(cal, app_nom, app_prenom, f_label, out_dir / f"EDT_{slug}.pdf")
+    if alt:
+        f_label = ((cfi_config().get("formations") or {}).get(p.get("formation_key") or "") or {}).get("label", "")
+        pub["edt_xlsx"] = generer_excel_alternance(alt, app_nom, app_prenom, out_dir / f"CALENDRIER_ALTERNANCE_{slug}.xlsx")
+        pub["edt_pdf"] = generer_pdf_alternance(alt, app_nom, app_prenom, f_label, out_dir / f"CALENDRIER_ALTERNANCE_{slug}.pdf")
     for k, src in list(pub.items()):
         if k.startswith("edt_"):
             pub[k] = pub_dir / src.name
@@ -362,6 +385,7 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
             "mandat": rel(pub["mandat"].name),
             "edt_xlsx": rel(pub["edt_xlsx"].name) if "edt_xlsx" in pub else "",
             "edt_pdf": rel(pub["edt_pdf"].name) if "edt_pdf" in pub else "",
+            "edt_type": "tfp" if cal and cal.jours else ("alternance" if alt else ""),
             "preview": rel(preview),
         },
         "remuneration": {

@@ -76,6 +76,15 @@
     .note { font-size:.78rem; color:var(--muted); }
     footer { text-align:center; color:#667; font-size:.8rem; padding:1.5rem; }
     .hidden { display:none !important; }
+    dialog#edtDialog { border:none; border-radius:14px; padding:1.3rem 1.4rem; max-width:440px; width:92vw; box-shadow:0 12px 40px rgba(0,0,0,.25); }
+    dialog#edtDialog::backdrop { background:rgba(15,30,50,.45); }
+    dialog#edtDialog h3 { margin:0 0 .4rem; color:var(--navy); font-size:1.05rem; }
+    dialog#edtDialog .grp { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; margin:.8rem 0; }
+    dialog#edtDialog .grp button { padding:.7rem; border-radius:10px; border:2px solid var(--line); background:#fff; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:.5rem; }
+    dialog#edtDialog .grp button i { width:18px; height:18px; border-radius:4px; border:1px solid #0003; display:inline-block; }
+    dialog#edtDialog .acts { display:flex; gap:.6rem; justify-content:flex-end; margin-top:1rem; flex-wrap:wrap; }
+    dialog#edtDialog .acts button { padding:.55rem .9rem; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; font-weight:600; }
+    dialog#edtDialog .acts button.go { background:var(--navy); color:#fff; border-color:var(--navy); }
     @media print {
       header .hbtn, header .pill, .draft, .tabs, .nav, .noprint, footer, #coutInputs { display:none !important; }
       body { background:#fff; }
@@ -129,7 +138,7 @@
   <div id="p-ctr" class="panel"><h2>Contrat & rémunération</h2><div class="grid" id="g-ctr"></div><div id="remuBox" style="margin-top:1rem"></div></div>
   <div id="p-form" class="panel"><h2>Formation</h2><div class="banner" id="formBanner"></div><div class="grid" id="g-form"></div>
     <div id="edtWrap" class="hidden">
-      <div class="sub">Emploi du temps TFP — 60 jours de 7 h, repris dans le CERFA (début de formation, fin des épreuves, heures)</div>
+      <div class="sub" id="edtTitle">Emploi du temps (facultatif)</div>
       <div class="grid" id="g-edt"></div><div id="edtBox"></div>
     </div>
     <div class="sub">Échéancier de prise en charge OPCO (repris dans la convention)</div><div id="echBox"></div></div>
@@ -154,6 +163,7 @@
     <div id="coutOut"></div>
   </div>
 
+  <dialog id="edtDialog"></dialog>
   <div id="p-gen" class="panel">
     <h2>Générer les documents</h2>
     <div id="checkOut"></div>
@@ -213,7 +223,7 @@ const FIELDS = ["employeur_denomination","employeur_siret","employeur_type","emp
   "contrat_type","contrat_mode","contrat_derogation","annee_depart","d_concl","d_debut","d_fin","d_pratique","contrat_duree_h","contrat_duree_min","smic_val",
   "avantage_nourriture","avantage_logement","machines_dangereuses",
   "formation_key","diplome_intitule","diplome_rncp","diplome_code","diplome_code_type","formation_heures","formation_heures_distance",
-  "d_cfa","d_exam","npec_annuel","opco","edt_jour_principal","edt_jour_complementaire","edt_depart",
+  "d_cfa","d_exam","npec_annuel","opco","edt_jour_principal","edt_jour_complementaire","edt_depart","alt_groupe",
   "effectif_tranche","quota_250","cout_cfa_annuel","charges_patronales_pct","aide_deja_percue"];
 
 function collect(){
@@ -277,15 +287,40 @@ async function refreshEch(){
       ${f.reste_a_charge?`<div class="warn msg">Reste à charge employeur : ${eur(f.reste_a_charge)}</div>`:""}` : `<p class="note">Choisis la formation et les dates du contrat.</p>`;
   } catch(e){ box.innerHTML = `<p class="note">Échéancier indisponible : ${esc(e.message)}</p>`; }
 }
-/* ── Emploi du temps TFP ── */
-function isTfp(){ return /^tfp_/.test($("formation_key")?.value||""); }
-function toggleEdt(){ $("edtWrap")?.classList.toggle("hidden", !isTfp()); }
+/* ── Emploi du temps (TFP : jours ; CAP / Bac : groupe) — facultatif ── */
+const ALT_FORMATIONS = ["cap_cuisine","cap_patisserie","bac_pro_cuisine"];
+function edtMode(){ const k = $("formation_key")?.value||""; return /^tfp_/.test(k) ? "tfp" : (ALT_FORMATIONS.includes(k) ? "alt" : ""); }
+function isTfp(){ return edtMode()==="tfp"; }
+function toggleEdt(){
+  const m = edtMode();
+  $("edtWrap")?.classList.toggle("hidden", !m);
+  ["edt_jour_principal","edt_jour_complementaire"].forEach(id => document.querySelector(`[data-f="${id}"]`)?.classList.toggle("hidden", m!=="tfp"));
+  document.querySelector('[data-f="alt_groupe"]')?.classList.toggle("hidden", m!=="alt");
+  if($("edtTitle")) $("edtTitle").textContent = m==="tfp"
+    ? "Emploi du temps TFP (facultatif) — 60 jours de 7 h, repris dans le CERFA"
+    : "Calendrier d’alternance (facultatif) — une semaine au CFI toutes les 4 semaines";
+}
+function grpColor(g){ const c = (((META.alternance||{}).groupes||{})[g]||{}).couleur; return c ? "#" + c : "#ddd"; }
+async function refreshAlt(){
+  const box = $("edtBox"), g = $("alt_groupe").value;
+  if(!g){ box.innerHTML = `<p class="note">Facultatif : choisis un groupe pour joindre le calendrier d’alternance (Excel + PDF) au contrat.</p>`; return; }
+  try {
+    const r = await fetch("/api/calendrier",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({groupe:g, depart:$("edt_depart").value || $("d_debut").value, d_fin:$("d_fin").value})});
+    const j = await r.json(); if(!r.ok) throw new Error(j.detail||"erreur");
+    if(j.premier_jour){ $("d_cfa").value = j.premier_jour; saveDraft(); }
+    box.innerHTML = `<div class="ok msg"><b>${esc(j.titre)}</b> : ${j.nb_semaines_cfi} semaines au CFI${j.premier_jour?`, la 1<sup>re</sup> le <b>${frDate(j.premier_jour)}</b> (début de formation mis à jour)`:""}.</div>`
+      + (j.avertissement ? `<div class="warn msg">${esc(j.avertissement)}</div>` : "");
+  } catch(e){ box.innerHTML = `<div class="err msg">Calendrier : ${esc(e.message)}</div>`; }
+}
 async function refreshEdt(){
   const box = $("edtBox"); if(!box) return;
-  toggleEdt(); if(!isTfp()) return;
+  toggleEdt();
+  if(edtMode()==="alt") return refreshAlt();
+  if(!isTfp()) return;
   const jp = $("edt_jour_principal").value, jc = $("edt_jour_complementaire").value;
   const dep = $("edt_depart").value || $("d_debut").value;
-  if(!jp || !jc){ box.innerHTML = `<div class="warn msg">Choisis le jour principal et le jour complémentaire : l’emploi du temps (Excel + PDF) et les feuilles d’émargement seront générés avec le contrat.</div>`; return; }
+  if(!jp || !jc){ box.innerHTML = `<p class="note">Facultatif : choisis le jour principal et le jour complémentaire pour joindre l’emploi du temps (Excel + PDF) et les feuilles d’émargement.</p>`; return; }
   if(jp===jc){ box.innerHTML = `<div class="err msg">Le jour principal et le jour complémentaire doivent être différents.</div>`; return; }
   try {
     const r = await fetch("/api/calendrier",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({depart:dep, jour_principal:jp, jour_complementaire:jc})});
@@ -533,8 +568,9 @@ function buildForms(){
   ].join("");
   const jours = `<option value="">— choisir —</option>` + ["Lundi","Mardi","Mercredi","Jeudi","Vendredi"].map(j => `<option>${j}</option>`).join("");
   $("g-edt").innerHTML = [
-    field("edt_jour_principal","Jour principal","select", jours, true),
-    field("edt_jour_complementaire","Jour complémentaire","select", jours, true),
+    field("edt_jour_principal","Jour principal","select", jours),
+    field("edt_jour_complementaire","Jour complémentaire","select", jours),
+    field("alt_groupe","Groupe","select", `<option value="">— aucun —</option>` + [1,2,3,4].map(g => `<option value="${g}">Groupe ${g}</option>`).join("")),
     field("edt_depart","Date de départ (vide = début du contrat)","date"),
   ].join("");
 }
@@ -628,8 +664,43 @@ async function doExtract(){
   finally { $("btnExtract").disabled = false; }
 }
 
+/* ── Fenêtre « emploi du temps ? » au moment de générer ── */
+function askEdt(mode){
+  return new Promise(resolve => {
+    const d = $("edtDialog");
+    const jours = ["Lundi","Mardi","Mercredi","Jeudi","Vendredi"].map(j => `<option>${j}</option>`).join("");
+    d.innerHTML = mode==="tfp"
+      ? `<h3>Joindre l’emploi du temps TFP ?</h3><p class="note">60 jours de 7 h + feuilles d’émargement. Laisse vide pour ne rien joindre.</p>
+         <div class="grid" style="margin-top:.6rem">
+           <label><span>Jour principal</span><select id="dlgJp"><option value="">—</option>${jours}</select></label>
+           <label><span>Jour complémentaire</span><select id="dlgJc"><option value="">—</option>${jours}</select></label></div>
+         <p class="err" id="dlgErr" style="color:var(--err);font-size:.85rem"></p>
+         <div class="acts"><button type="button" id="dlgNo">Sans emploi du temps</button><button type="button" class="go" id="dlgOk">Générer avec</button></div>`
+      : `<h3>Joindre le calendrier d’alternance ?</h3><p class="note">Choisis le groupe de l’apprenti, ou génère sans calendrier.</p>
+         <div class="grp">${[1,2,3,4].map(g => `<button type="button" data-g="${g}"><i style="background:${grpColor(g)}"></i>Groupe ${g}</button>`).join("")}</div>
+         <div class="acts"><button type="button" id="dlgNo">Sans calendrier</button></div>`;
+    const fin = v => { d.close(); resolve(v); };
+    d.querySelector("#dlgNo").onclick = () => fin(false);
+    d.onclose = () => resolve(false);
+    if(mode==="tfp"){
+      d.querySelector("#dlgOk").onclick = () => {
+        const jp = $("dlgJp").value, jc = $("dlgJc").value;
+        if(!jp || !jc){ $("dlgErr").textContent = "Choisis les deux jours, ou « Sans emploi du temps »."; return; }
+        if(jp===jc){ $("dlgErr").textContent = "Les deux jours doivent être différents."; return; }
+        $("edt_jour_principal").value = jp; $("edt_jour_complementaire").value = jc; saveDraft(); fin(true);
+      };
+    } else {
+      d.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { $("alt_groupe").value = b.dataset.g; saveDraft(); fin(true); });
+    }
+    d.showModal();
+  });
+}
+
 /* ── Génération ── */
 async function doGenerate(){
+  const mode = edtMode();
+  const manque = (mode==="tfp" && (!$("edt_jour_principal").value || !$("edt_jour_complementaire").value)) || (mode==="alt" && !$("alt_groupe").value);
+  if(mode && manque && await askEdt(mode)) await refreshEdt();
   const p = collect();
   if(!p.employeur_denomination || !p.apprenti_nom || !p.apprenti_prenom){
     $("genOut").innerHTML = `<div class="err msg">Employeur, nom et prénom de l’apprenti sont obligatoires.</div>`; return;
@@ -647,8 +718,8 @@ async function doGenerate(){
         <a href="${u(f.cerfa)}">CERFA PDF</a>
         <a href="${u(f.convention)}">Convention Word</a>
         <a href="${u(f.mandat)}">Mandat Word</a>
-        ${f.edt_xlsx?`<a href="${u(f.edt_xlsx)}">Emploi du temps + émargements Excel</a>`:""}
-        ${f.edt_pdf?`<a href="${u(f.edt_pdf)}">Emploi du temps PDF</a>`:""}
+        ${f.edt_xlsx?`<a href="${u(f.edt_xlsx)}">${f.edt_type==="alternance"?"Calendrier d’alternance Excel":"Emploi du temps + émargements Excel"}</a>`:""}
+        ${f.edt_pdf?`<a href="${u(f.edt_pdf)}">${f.edt_type==="alternance"?"Calendrier d’alternance PDF":"Emploi du temps PDF"}</a>`:""}
       </div>
       ${f.preview?`<p style="margin-top:1rem"><img src="${u(f.preview)}" alt="Aperçu CERFA page 2" style="max-width:100%;border:1px solid #dde;border-radius:8px"></p>`:""}`;
   } catch(e){ $("genOut").innerHTML = `<div class="err msg">${esc(e.message)}</div>`; }

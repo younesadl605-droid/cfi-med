@@ -423,8 +423,72 @@ def test_controles_tfp_jours():
 
     base = {"formation_key": "tfp_commis_cuisine", "d_debut": "2026-09-01", "d_fin": "2027-08-31"}
     msgs = [c["message"] for c in controler(base)]
-    assert any("jour principal" in m for m in msgs)
+    assert not any("jour principal" in m for m in msgs)       # facultatif : aucune alerte sans réponse
     msgs = [c for c in controler({**base, "edt_jour_principal": "Lundi", "edt_jour_complementaire": "Lundi"})]
     assert any(c["niveau"] == "erreur" and "différents" in c["message"] for c in msgs)
     msgs = [c["message"] for c in controler({**base, "d_fin": "2027-03-31", "edt_jour_principal": "Lundi", "edt_jour_complementaire": "Jeudi"})]
     assert any("après la fin du contrat" in m for m in msgs)
+
+
+# ─── Calendrier d'alternance CAP / Bac Pro ────────────────────────────────────
+
+def test_rotation_groupes_regle_du_cfi():
+    from datetime import date as _d
+
+    from app.alternance import noel, rentree, semaines
+
+    assert rentree(2026) == _d(2026, 8, 31) and rentree(2027) == _d(2027, 8, 30) and rentree(2028) == _d(2028, 9, 4)
+    assert noel(2026) == (_d(2026, 12, 18), _d(2027, 1, 4)) and noel(2028) == (_d(2028, 12, 22), _d(2029, 1, 8))
+    g = {s.lundi: s.groupe for s in semaines(_d(2026, 8, 31), _d(2027, 7, 31))}
+    # rentrée 2026 : G1, G2, G3, G4… (identique aux calendriers du CFI de septembre à décembre)
+    assert [g[_d(2026, 8, 31)], g[_d(2026, 9, 7)], g[_d(2026, 9, 14)], g[_d(2026, 9, 21)]] == [1, 2, 3, 4]
+    assert g[_d(2026, 12, 14)] == 4 and g[_d(2026, 12, 21)] is None and g[_d(2026, 12, 28)] is None
+    # Noël ne change rien : reprise G1 puis G2, G3, G4 ; juillet suit la rotation
+    assert [g[_d(2027, 1, 4)], g[_d(2027, 1, 11)], g[_d(2027, 1, 18)], g[_d(2027, 1, 25)]] == [1, 2, 3, 4]
+    assert [g[_d(2027, 7, 5)], g[_d(2027, 7, 12)], g[_d(2027, 7, 19)], g[_d(2027, 7, 26)]] == [3, 4, 1, 2]
+    s2028 = {s.lundi: s for s in semaines(_d(2028, 2, 1), _d(2028, 8, 31))}
+    assert s2028[_d(2028, 2, 28)].libelle == "du 28/02 au 03/03"          # 2028 bissextile : plus de décalage
+    assert s2028[_d(2028, 7, 31)].groupe is None                          # 4 jours en août : fermé
+    assert s2028[_d(2028, 4, 17)].libelle == "du 18/04 au 21/04"          # lundi de Pâques
+
+
+def test_calendrier_groupe_et_fichiers(tmp_path):
+    from datetime import date as _d
+
+    import openpyxl
+
+    from app.alternance import calendrier_groupe, generer_excel, generer_pdf
+
+    cal = calendrier_groupe(3, _d(2027, 2, 10), _d(2027, 8, 31))
+    assert cal.titre == "G3 2027" and cal.premier_jour == _d(2027, 2, 15)
+    f = generer_excel(cal, "Benkhaled", "Zackaria", tmp_path / "c.xlsx")
+    ws = openpyxl.load_workbook(f).active
+    vals = [c.value for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("du ")]
+    assert "du 15/02 au 19/02" in vals and not any(v.endswith("/01") and v.startswith("du 0") for v in vals[:1])
+    colorees = [c.value for row in ws.iter_rows() for c in row if c.fill.fill_type == "solid" and c.value]
+    assert colorees == sorted(colorees, key=lambda v: vals.index(v)) and len(colorees) == len(cal.semaines_cfi)
+    pdf = generer_pdf(cal, "Benkhaled", "Zackaria", "CAP Cuisine", tmp_path / "c.pdf")
+    import pymupdf
+
+    t = pymupdf.open(pdf)[0].get_text()
+    assert "G3 2027" in t and "du 15/02 au 19/02" in t and "BENKHALED" in t
+
+
+def test_generation_cap_avec_et_sans_groupe():
+    import zipfile as _zip
+
+    from app.pipeline import OUTPUTS_DIR, generate_documents
+
+    p = {"employeur_denomination": "TEST", "apprenti_nom": "Test", "apprenti_prenom": "Cap", "apprenti_dn": "2008-03-14",
+         "d_concl": "2026-12-20", "d_debut": "2027-01-04", "d_fin": "2028-06-30", "d_exam": "2028-06-30",
+         "formation_key": "cap_cuisine"}
+    sans = generate_documents(p)
+    assert not sans["files"]["edt_xlsx"] and len(_zip.ZipFile(OUTPUTS_DIR / sans["files"]["zip"]).namelist()) == 3
+    avec = generate_documents({**p, "alt_groupe": "2"})
+    noms = _zip.ZipFile(OUTPUTS_DIR / avec["files"]["zip"]).namelist()
+    assert avec["files"]["edt_type"] == "alternance" and any(n.startswith("CALENDRIER_ALTERNANCE_") for n in noms)
+    import pymupdf
+
+    v = {w.field_name: w.field_value for pg in pymupdf.open(OUTPUTS_DIR / avec["files"]["cerfa"]) for w in pg.widgets()}
+    assert (v["Zone de texte 21_25"], v["Zone de texte 21_26"], v["Zone de texte 21_27"]) == ("11", "01", "2027")  # G2
+    assert (v["Zone de texte 21_28"], v["Zone de texte 21_29"], v["Zone de texte 21_30"]) == ("30", "06", "2028")  # inchangé

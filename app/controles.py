@@ -122,8 +122,7 @@ def controler(p: dict[str, Any]) -> list[dict[str, str]]:
     if est_tfp(g("formation_key")):
         jp, jc = g("edt_jour_principal"), g("edt_jour_complementaire")
         if not jp or not jc:
-            add("alerte", "form", "TFP : choisis le jour principal et le jour complémentaire pour générer "
-                                  "l'emploi du temps et les feuilles d'émargement.")
+            pass  # facultatif : sans réponse, pas d'emploi du temps
         elif jp == jc:
             add("erreur", "form", "TFP : le jour principal et le jour complémentaire doivent être différents.")
         else:
@@ -142,4 +141,18 @@ def controler(p: dict[str, Any]) -> list[dict[str, str]]:
             if cal and cal.jours and d_debut and cal.premier < d_debut:
                 add("alerte", "form", f"Le premier jour de formation ({cal.premier.strftime('%d/%m/%Y')}) "
                                       "tombe avant le début du contrat.")
+    from app.alternance import avec_calendrier_groupe
+
+    if avec_calendrier_groupe(g("formation_key")) and g("alt_groupe"):
+        from app.pipeline import calendrier_alternance
+
+        try:
+            alt = calendrier_alternance(p, d_debut, d_fin)
+        except ValueError as e:
+            add("erreur", "form", f"Calendrier d'alternance : {e}")
+            alt = None
+        if alt and alt.avertissement:
+            add("alerte", "form", alt.avertissement)
+        if alt and not alt.semaines_cfi:
+            add("alerte", "form", "Calendrier d'alternance : aucune semaine au CFI pendant le contrat.")
     return out

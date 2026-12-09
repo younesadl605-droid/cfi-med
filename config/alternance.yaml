@@ -1,0 +1,24 @@
+# Rythme d'alternance CAP / Bac Pro — 4 groupes, chacun 1 semaine au CFI toutes les 4 semaines.
+#
+# Règle : à la rentrée, le G1 reprend la 1re semaine de septembre (ou la dernière d'août si la
+# semaine compte plus de jours en septembre qu'en août), puis G2, G3, G4, G1… sans interruption
+# jusqu'à fin juillet (la pause de Noël ne change pas l'ordre). Fermé tout le mois d'août
+# (une semaine est « d'août » si la majorité de ses jours ouvrés sont en août).
+
+# Avant cette date le rythme était différent : les calendriers commencent au plus tôt ici.
+rotation_depuis: 2026-08-31
+
+# Couleur des semaines au CFI (reprise des calendriers du CFI)
+groupes:
+  1: {couleur: "FFFF00"}
+  2: {couleur: "0070C0"}
+  3: {couleur: "FF33CC"}
+  4: {couleur: "7CEB99"}
+
+# Pause de Noël : dernier jour de cours de l'année civile (et, si besoin, jour de reprise).
+# Année absente → dernier jour = vendredi avant la semaine de Noël, reprise 3 semaines après
+# le lundi de cette dernière semaine (2 semaines fermées).
+noel:
+  2026: {dernier_jour: 2026-12-18}
+  2027: {dernier_jour: 2027-12-17}
+  # 2028: {dernier_jour: 2028-12-15, reprise: 2029-01-02}

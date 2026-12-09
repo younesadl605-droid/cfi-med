@@ -26,6 +26,15 @@ l'emploi du temps. Calcul vérifié contre les formules du classeur (`tests/data
 Le modèle a été corrigé par `tools/edt_fix_template.py` (émargements = jours retenus, nom/prénom saisis une fois,
 intitulé selon la formation, code postal).
 
+## Calendrier d'alternance CAP / Bac Pro
+
+Facultatif, comme l'emploi du temps TFP : au moment de générer, une fenêtre propose le groupe (1 à 4) ;
+sans réponse, aucun calendrier n'est joint. La règle est dans `config/alternance.yaml` : à chaque rentrée le G1
+reprend (semaine du 1er septembre si elle compte au moins 3 jours en septembre), puis G2, G3, G4… jusqu'à fin juillet,
+sans tenir compte de la pause de Noël ; août fermé ; Noël : dernier jour de cours = vendredi avant la semaine de Noël
+(modifiable année par année). Le calendrier (Excel + PDF) laisse vides les mois avant le début, s'arrête à la fin du
+contrat, et le 1er jour au CFI devient le début de formation du CERFA (fin des épreuves et heures inchangées).
+
 ## Fiches candidat et employeur
 
 `modeles/fiches/` contient la **fiche candidat** et la **fiche employeur** du CFI, en PDF remplissable et en Word
