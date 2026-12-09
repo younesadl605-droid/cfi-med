@@ -115,4 +115,31 @@ def controler(p: dict[str, Any]) -> list[dict[str, str]]:
             add("alerte", "form", "Le début de formation au CFA doit être à ±3 mois du début du contrat.")
     if not g("diplome_rncp"):
         add("alerte", "form", "Code RNCP manquant.")
+
+    # Emploi du temps TFP
+    from app.calendrier import est_tfp
+
+    if est_tfp(g("formation_key")):
+        jp, jc = g("edt_jour_principal"), g("edt_jour_complementaire")
+        if not jp or not jc:
+            add("alerte", "form", "TFP : choisis le jour principal et le jour complémentaire pour générer "
+                                  "l'emploi du temps et les feuilles d'émargement.")
+        elif jp == jc:
+            add("erreur", "form", "TFP : le jour principal et le jour complémentaire doivent être différents.")
+        else:
+            from app.pipeline import calendrier_tfp
+
+            try:
+                cal = calendrier_tfp(p, d_debut)
+            except ValueError as e:
+                add("erreur", "form", f"Emploi du temps : {e}")
+                cal = None
+            if cal and len(cal.jours) < 60:
+                add("alerte", "form", f"Emploi du temps : seulement {len(cal.jours)} jours trouvés au lieu de 60.")
+            if cal and cal.jours and d_fin and cal.dernier > d_fin:
+                add("alerte", "form", f"Le dernier jour de formation ({cal.dernier.strftime('%d/%m/%Y')}) "
+                                      "tombe après la fin du contrat.")
+            if cal and cal.jours and d_debut and cal.premier < d_debut:
+                add("alerte", "form", f"Le premier jour de formation ({cal.premier.strftime('%d/%m/%Y')}) "
+                                      "tombe avant le début du contrat.")
     return out

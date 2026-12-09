@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config_loader import GENERATED_DIR, cfi_config, codes_config, load_yaml, smic_config
+from app.calendrier import calculer_calendrier, est_tfp, generer_excel_tfp, generer_pdf_edt
 from app.docx_generators import generate_convention, generate_mandat
 from app.fill_cerfa import data_from_dates, generate_cerfa
 from app.remuneration import calculer_remuneration, is_idcc_hcr, smic_au, smic_historique
@@ -161,6 +162,16 @@ def _montant(v) -> float:
         return 0.0
 
 
+
+def calendrier_tfp(p: dict[str, Any], d_debut: date | None = None):
+    """Calendrier TFP si la formation est un TFP et que les deux jours sont choisis, sinon None."""
+    jp, jc = str(p.get("edt_jour_principal") or ""), str(p.get("edt_jour_complementaire") or "")
+    if not est_tfp(str(p.get("formation_key") or "")) or not jp or not jc:
+        return None
+    depart = parse_date(p.get("edt_depart"), d_debut or parse_date(p.get("d_debut")))
+    return calculer_calendrier(depart, jp, jc)
+
+
 def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
     app_nom = str(p.get("apprenti_nom") or "").strip().upper()
     app_prenom = str(p.get("apprenti_prenom") or "").strip()
@@ -180,6 +191,11 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
     mai_dn = parse_date(p.get("maitre_dn"), date(1990, 1, 1))
     if d_fin < d_debut:
         raise ValueError("La date de fin doit être après le début de contrat.")
+
+    # TFP : emploi du temps du CFI (60 jours) → début de formation et fin des épreuves = 1er et dernier jour
+    cal = calendrier_tfp(p, d_debut)
+    if cal and cal.jours:
+        d_cfa, d_exam = cal.premier, cal.dernier
 
     idcc = str(p.get("employeur_idcc") or "")
     use_hcr = bool(p.get("use_hcr")) or is_idcc_hcr(idcc)
@@ -273,7 +289,7 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         "diplome_rncp": str(p.get("diplome_rncp") or ""),
         "diplome_code": str(p.get("diplome_code") or ""),
         "diplome_code_type": str(p.get("diplome_code_type") or "38"),
-        "formation_heures": p.get("formation_heures") or 420,
+        "formation_heures": (cal.heures if cal and cal.jours else None) or p.get("formation_heures") or 420,
         "formation_heures_distance": p.get("formation_heures_distance") or 0,
         "formation_debut": d_cfa,
         "formation_fin": d_exam,
@@ -303,15 +319,23 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         "convention": pub_dir / conv_path.name,
         "mandat": pub_dir / mandat_path.name,
     }
+    if cal and cal.jours:
+        f_label = ((cfi_config().get("formations") or {}).get(p.get("formation_key") or "") or {}).get("label", "TFP")
+        pub["edt_xlsx"] = generer_excel_tfp(cal, app_nom, app_prenom, str(p.get("formation_key")),
+                                            out_dir / f"EDT_EMARGEMENTS_{slug}.xlsx")
+        pub["edt_pdf"] = generer_pdf_edt(cal, app_nom, app_prenom, f_label, out_dir / f"EDT_{slug}.pdf")
+    for k, src in list(pub.items()):
+        if k.startswith("edt_"):
+            pub[k] = pub_dir / src.name
+            shutil.copy2(src, pub[k])
     shutil.copy2(cerfa_path, pub["cerfa"])
     shutil.copy2(conv_path, pub["convention"])
     shutil.copy2(mandat_path, pub["mandat"])
 
     zip_path = pub_dir / f"CFI_{slug}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.write(pub["cerfa"], pub["cerfa"].name)
-        zf.write(pub["convention"], pub["convention"].name)
-        zf.write(pub["mandat"], pub["mandat"].name)
+        for f in pub.values():
+            zf.write(f, f.name)
 
     preview = ""
     try:
@@ -336,6 +360,8 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
             "cerfa": rel(pub["cerfa"].name),
             "convention": rel(pub["convention"].name),
             "mandat": rel(pub["mandat"].name),
+            "edt_xlsx": rel(pub["edt_xlsx"].name) if "edt_xlsx" in pub else "",
+            "edt_pdf": rel(pub["edt_pdf"].name) if "edt_pdf" in pub else "",
             "preview": rel(preview),
         },
         "remuneration": {

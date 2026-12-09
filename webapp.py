@@ -168,11 +168,25 @@ def api_generate(payload: dict):
         raise HTTPException(500, str(e)) from e
 
 
+@app.post("/api/calendrier")
+def api_calendrier(payload: dict):
+    """Emploi du temps TFP : 60 jours (jour principal + jours complémentaires répartis)."""
+    from app.calendrier import calculer_calendrier
+    from app.pipeline import parse_date
+
+    try:
+        depart = parse_date(payload.get("depart") or payload.get("d_debut"))
+        return calculer_calendrier(depart, payload.get("jour_principal") or "", payload.get("jour_complementaire") or "").as_dict()
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
 _MEDIA = {
     ".pdf": "application/pdf",
     ".png": "image/png",
     ".zip": "application/zip",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 
 

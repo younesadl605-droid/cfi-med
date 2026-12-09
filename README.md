@@ -14,6 +14,18 @@ génération CERFA 10103*14 + convention + mandat.
 
 Le formulaire est sauvegardé automatiquement dans l’onglet du navigateur (effacé à sa fermeture).
 
+## Emploi du temps TFP
+
+Pour un TFP, l'onglet Formation demande le **jour principal** et le **jour complémentaire**. Le site reprend le classeur
+du CFI (`modeles/edt/EDT_TFP.xlsx`) : 12 mois à partir de la date de départ (par défaut le début du contrat), sans les
+jours fériés, le mois d'août ni du 18 au 31 décembre ; tous les jours principaux + des jours complémentaires répartis
+jusqu'à 60 jours de 7 h (420 h). Le 1er et le dernier jour deviennent le début de formation et la fin des épreuves du
+CERFA. Le ZIP contient le classeur complet (emploi du temps + feuilles d'émargement, formules conservées) et le PDF de
+l'emploi du temps. Calcul vérifié contre les formules du classeur (`tests/data/edt_tfp_reference.json`).
+
+Le modèle a été corrigé par `tools/edt_fix_template.py` (émargements = jours retenus, nom/prénom saisis une fois,
+intitulé selon la formation, code postal).
+
 ## Fiches candidat et employeur
 
 `modeles/fiches/` contient la **fiche candidat** et la **fiche employeur** du CFI, en PDF remplissable et en Word

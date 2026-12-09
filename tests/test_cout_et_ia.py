@@ -336,3 +336,95 @@ def test_date_souple():
     assert str(_date_souple("14 03 2008")) == "2008-03-14"
     assert str(_date_souple("2008-03-14")) == "2008-03-14"
     assert _date_souple("31/02/2008") is None
+
+
+# ─── Emploi du temps TFP ──────────────────────────────────────────────────────
+import json as _json  # noqa: E402
+
+
+def test_calendrier_tfp_identique_au_classeur_du_cfi():
+    from datetime import date as _d
+
+    from app.calendrier import calculer_calendrier
+
+    for cas in _json.loads((_DATA / "edt_tfp_reference.json").read_text(encoding="utf-8")):
+        cal = calculer_calendrier(_d.fromisoformat(cas["depart"]), cas["principal"], cas["complementaire"])
+        assert [x.isoformat() for x in cal.jours] == cas["jours"], cas["depart"]
+        assert len(cal.jours) == 60 and cal.heures == 420
+
+
+def test_calendrier_exclusions_et_jours_identiques():
+    from datetime import date as _d
+
+    import pytest
+
+    from app.calendrier import calculer_calendrier
+
+    cal = calculer_calendrier(_d(2026, 8, 3), "Lundi", "Jeudi")
+    assert all(x.month != 8 and not (x.month == 12 and x.day >= 18) for x in cal.jours)
+    assert _d(2027, 3, 29) not in cal.jours          # lundi de Pâques 2027
+    assert cal.premier == _d(2026, 9, 7) and cal.dernier == _d(2027, 7, 29)
+    with pytest.raises(ValueError):
+        calculer_calendrier(_d(2026, 8, 3), "Lundi", "Lundi")
+
+
+def test_excel_tfp_emargements_egaux_a_l_emploi_du_temps(tmp_path):
+    from datetime import date as _d
+
+    import openpyxl
+
+    from app.calendrier import calculer_calendrier, generer_excel_tfp, generer_pdf_edt
+
+    cal = calculer_calendrier(_d(2026, 8, 3), "Lundi", "Jeudi")
+    f = generer_excel_tfp(cal, "Benali", "Yanis", "tfp_serveur", tmp_path / "edt.xlsx")
+    wb = openpyxl.load_workbook(f, data_only=True)          # valeurs écrites pour les aperçus
+    e = wb["Emploi du temps"]
+    edt = [x.date() for x in [e.cell(r, 2).value for r in range(8, 38)] + [e.cell(r, 6).value for r in range(8, 38)] if x]
+    assert edt == cal.jours and e["C3"].value == "BENALI" and e["C4"].value == "Yanis"
+    em = sorted(wb[f"Émargement {i:02d}"][c].value.date() for i in range(1, 21)
+                for c in ("B8", "D8", "F8", "B17", "D17", "F17") if wb[f"Émargement {i:02d}"][c].value)
+    assert em == cal.jours
+    assert wb["Émargement 01"]["C3"].value == "TFP - Lundi / Jeudi - serveur en restauration"
+    assert wb["Émargement 16"].sheet_state == "hidden" and wb["Émargement 15"].sheet_state == "visible"
+    wf = openpyxl.load_workbook(f)                           # les formules sont conservées
+    assert str(wf["Emploi du temps"]["B8"].value).startswith("=IFERROR(INDEX(Calcul!")
+    assert wf["Paramètres"]["B5"].value == "Lundi"
+    pdf = generer_pdf_edt(cal, "Benali", "Yanis", "TFP Serveur en restauration", tmp_path / "edt.pdf")
+    import pymupdf
+
+    txt = pymupdf.open(pdf)[0].get_text()
+    assert "07/09/2026" in txt and "29/07/2027" in txt and "TOTAL : 420 heures" in txt
+
+
+def test_generation_tfp_dates_cerfa_et_zip():
+    import io as _io
+    import zipfile as _zip
+
+    from app.pipeline import OUTPUTS_DIR, generate_documents
+
+    p = {"employeur_denomination": "TEST", "apprenti_nom": "Test", "apprenti_prenom": "Edt", "apprenti_dn": "2005-03-14",
+         "d_concl": "2026-08-25", "d_debut": "2026-08-03", "d_fin": "2027-08-02", "formation_key": "tfp_commis_cuisine",
+         "edt_jour_principal": "Lundi", "edt_jour_complementaire": "Jeudi"}
+    out = generate_documents(p)
+    z = _zip.ZipFile(OUTPUTS_DIR / out["files"]["zip"])
+    assert any(n.startswith("EDT_EMARGEMENTS_") and n.endswith(".xlsx") for n in z.namelist())
+    assert any(n.startswith("EDT_") and n.endswith(".pdf") for n in z.namelist())
+    import pymupdf
+
+    doc = pymupdf.open(OUTPUTS_DIR / out["files"]["cerfa"])
+    v = {w.field_name: w.field_value for pg in doc for w in pg.widgets()}
+    assert (v["Zone de texte 21_25"], v["Zone de texte 21_26"], v["Zone de texte 21_27"]) == ("07", "09", "2026")
+    assert (v["Zone de texte 21_28"], v["Zone de texte 21_29"], v["Zone de texte 21_30"]) == ("29", "07", "2027")
+    assert v["Zone de texte 21_80"] == "420"
+
+
+def test_controles_tfp_jours():
+    from app.controles import controler
+
+    base = {"formation_key": "tfp_commis_cuisine", "d_debut": "2026-09-01", "d_fin": "2027-08-31"}
+    msgs = [c["message"] for c in controler(base)]
+    assert any("jour principal" in m for m in msgs)
+    msgs = [c for c in controler({**base, "edt_jour_principal": "Lundi", "edt_jour_complementaire": "Lundi"})]
+    assert any(c["niveau"] == "erreur" and "différents" in c["message"] for c in msgs)
+    msgs = [c["message"] for c in controler({**base, "d_fin": "2027-03-31", "edt_jour_principal": "Lundi", "edt_jour_complementaire": "Jeudi"})]
+    assert any("après la fin du contrat" in m for m in msgs)

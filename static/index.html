@@ -128,6 +128,10 @@
   <div id="p-mai" class="panel"><h2>Maître d’apprentissage</h2><div class="grid" id="g-mai"></div></div>
   <div id="p-ctr" class="panel"><h2>Contrat & rémunération</h2><div class="grid" id="g-ctr"></div><div id="remuBox" style="margin-top:1rem"></div></div>
   <div id="p-form" class="panel"><h2>Formation</h2><div class="banner" id="formBanner"></div><div class="grid" id="g-form"></div>
+    <div id="edtWrap" class="hidden">
+      <div class="sub">Emploi du temps TFP — 60 jours de 7 h, repris dans le CERFA (début de formation, fin des épreuves, heures)</div>
+      <div class="grid" id="g-edt"></div><div id="edtBox"></div>
+    </div>
     <div class="sub">Échéancier de prise en charge OPCO (repris dans la convention)</div><div id="echBox"></div></div>
 
   <div id="p-cout" class="panel">
@@ -209,7 +213,7 @@ const FIELDS = ["employeur_denomination","employeur_siret","employeur_type","emp
   "contrat_type","contrat_mode","contrat_derogation","annee_depart","d_concl","d_debut","d_fin","d_pratique","contrat_duree_h","contrat_duree_min","smic_val",
   "avantage_nourriture","avantage_logement","machines_dangereuses",
   "formation_key","diplome_intitule","diplome_rncp","diplome_code","diplome_code_type","formation_heures","formation_heures_distance",
-  "d_cfa","d_exam","npec_annuel","opco",
+  "d_cfa","d_exam","npec_annuel","opco","edt_jour_principal","edt_jour_complementaire","edt_depart",
   "effectif_tranche","quota_250","cout_cfa_annuel","charges_patronales_pct","aide_deja_percue"];
 
 function collect(){
@@ -228,6 +232,7 @@ function fill(data, {fromExtraction=false} = {}){
   });
   if($("use_hcr") && (data.employeur_idcc||"").replace(/\D/g,"")==="1979") $("use_hcr").checked = true;
   if(data.formation_key && $("formation_key")) applyFormation(data.formation_key, !fromExtraction);
+  toggleEdt();
   if(data.npec_annuel !== undefined && !fromExtraction) manual.npec_annuel = !!data._npec_manual;
   syncEffectif(); refreshSmicHint(); updateNpec();
 }
@@ -272,6 +277,25 @@ async function refreshEch(){
       ${f.reste_a_charge?`<div class="warn msg">Reste à charge employeur : ${eur(f.reste_a_charge)}</div>`:""}` : `<p class="note">Choisis la formation et les dates du contrat.</p>`;
   } catch(e){ box.innerHTML = `<p class="note">Échéancier indisponible : ${esc(e.message)}</p>`; }
 }
+/* ── Emploi du temps TFP ── */
+function isTfp(){ return /^tfp_/.test($("formation_key")?.value||""); }
+function toggleEdt(){ $("edtWrap")?.classList.toggle("hidden", !isTfp()); }
+async function refreshEdt(){
+  const box = $("edtBox"); if(!box) return;
+  toggleEdt(); if(!isTfp()) return;
+  const jp = $("edt_jour_principal").value, jc = $("edt_jour_complementaire").value;
+  const dep = $("edt_depart").value || $("d_debut").value;
+  if(!jp || !jc){ box.innerHTML = `<div class="warn msg">Choisis le jour principal et le jour complémentaire : l’emploi du temps (Excel + PDF) et les feuilles d’émargement seront générés avec le contrat.</div>`; return; }
+  if(jp===jc){ box.innerHTML = `<div class="err msg">Le jour principal et le jour complémentaire doivent être différents.</div>`; return; }
+  try {
+    const r = await fetch("/api/calendrier",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({depart:dep, jour_principal:jp, jour_complementaire:jc})});
+    const j = await r.json(); if(!r.ok) throw new Error(j.detail||"erreur");
+    if(j.premier){ $("d_cfa").value = j.premier; $("d_exam").value = j.dernier; $("formation_heures").value = j.heures; saveDraft(); }
+    const fin = $("d_fin").value, apres = fin && j.dernier > fin;
+    box.innerHTML = `<div class="ok msg"><b>${j.nb_jours} jours</b> : ${j.nb_principaux} ${esc(jp.toLowerCase())}s + ${j.nb_complementaires} ${esc(jc.toLowerCase())}s, du <b>${frDate(j.premier)}</b> au <b>${frDate(j.dernier)}</b> — ${j.heures} h. Début de formation, fin des épreuves et heures mis à jour ci-dessus.</div>`
+      + (apres ? `<div class="warn msg">Le dernier jour de formation tombe après la fin du contrat (${frDate(fin)}).</div>` : "");
+  } catch(e){ box.innerHTML = `<div class="err msg">Emploi du temps : ${esc(e.message)}</div>`; }
+}
 function applyFormation(key, overwrite=true){
   const f = META.formations[key]; if(!f) return;
   const set = (id,v) => { if($(id) && (overwrite || !$(id).value)) $(id).value = v; };
@@ -307,7 +331,7 @@ function showTab(key){
   if(key==="gen"){ renderRecap(); runChecks(); }
   if(key==="ctr") refreshRemu();
   if(key==="cout") refreshCout();
-  if(key==="form") refreshEch();
+  if(key==="form") refreshEdt().then(refreshEch);
   window.scrollTo({top:0, behavior:"smooth"});
 }
 function addNav(){
@@ -507,6 +531,12 @@ function buildForms(){
     field("npec_annuel","NPEC annuel (€)","number"),
     field("opco","OPCO"),
   ].join("");
+  const jours = `<option value="">— choisir —</option>` + ["Lundi","Mardi","Mercredi","Jeudi","Vendredi"].map(j => `<option>${j}</option>`).join("");
+  $("g-edt").innerHTML = [
+    field("edt_jour_principal","Jour principal","select", jours, true),
+    field("edt_jour_complementaire","Jour complémentaire","select", jours, true),
+    field("edt_depart","Date de départ (vide = début du contrat)","date"),
+  ].join("");
 }
 function setDefaults(){
   $("employeur_type").value = META.defaults.employeur_type || "12";
@@ -537,12 +567,13 @@ const refreshLater = debounce(() => {
   runChecks();
   if(currentTab==="ctr") refreshRemu();
   if(currentTab==="cout") refreshCout();
-  if(currentTab==="form") refreshEch();
+  if(currentTab==="form"){ refreshEdt().then(refreshEch); }
 }, 450);
 function onChange(e){
   const id = e?.target?.id;
   if(id==="npec_annuel") manual.npec_annuel = true;
   if(id==="formation_key") applyFormation(e.target.value, true);
+  if(id==="formation_key") toggleEdt();
   if(["d_concl","d_debut","employeur_idcc"].includes(id)) updateNpec();
   if(id==="npec_annuel") renderNpec();
   if(id==="d_debut") refreshSmicHint();
@@ -612,10 +643,12 @@ async function doGenerate(){
     const f = j.files, u = n => "/api/download/" + n.split("/").map(encodeURIComponent).join("/");
     $("genOut").innerHTML = `<div class="ok msg">Documents prêts pour <b>${esc(j.slug)}</b> — salaire à l’embauche ${eur(j.remuneration.salaire_embauche)}. Liens valables 2 h.</div>
       <div class="dl">
-        <a class="zip" href="${u(f.zip)}">⬇ Les 3 fichiers (ZIP)</a>
+        <a class="zip" href="${u(f.zip)}">⬇ Tous les fichiers (ZIP)</a>
         <a href="${u(f.cerfa)}">CERFA PDF</a>
         <a href="${u(f.convention)}">Convention Word</a>
         <a href="${u(f.mandat)}">Mandat Word</a>
+        ${f.edt_xlsx?`<a href="${u(f.edt_xlsx)}">Emploi du temps + émargements Excel</a>`:""}
+        ${f.edt_pdf?`<a href="${u(f.edt_pdf)}">Emploi du temps PDF</a>`:""}
       </div>
       ${f.preview?`<p style="margin-top:1rem"><img src="${u(f.preview)}" alt="Aperçu CERFA page 2" style="max-width:100%;border:1px solid #dde;border-radius:8px"></p>`:""}`;
   } catch(e){ $("genOut").innerHTML = `<div class="err msg">${esc(e.message)}</div>`; }
