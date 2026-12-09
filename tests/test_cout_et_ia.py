@@ -58,8 +58,12 @@ def test_npec_par_date_et_idcc():
     assert npec_info("tfp_commis_cuisine", date(2026, 7, 1), "1979")[0] == 8094
     assert npec_info("tfp_commis_cuisine", date(2026, 12, 1), "1979")[0] == 8694
     assert npec_info("tfp_commis_cuisine", date(2026, 12, 1), "1501")[0] == 7491
-    val, alerte = npec_info("tfp_serveur", date(2026, 12, 1), "9999")
-    assert val == 5200 and "non répertorié" in alerte
+    assert npec_info("cap_cuisine", date(2026, 12, 1), "1266")[0] == 8016      # restauration collective
+    assert npec_info("cap_patisserie", date(2026, 12, 1), "843")[0] == 6800    # boulangerie (IDCC 0843)
+    val, alerte = npec_info("tfp_serveur", date(2026, 12, 1), "9876")          # IDCC inconnu d'AKTO
+    assert val == 4000 and "absent" in alerte
+    val, alerte = npec_info("cap_cuisine", date(2026, 12, 1), "2104")          # pas de NPEC chez AKTO
+    assert val is None and "saisis-le" in alerte
 
 
 # ── Aides ───────────────────────────────────────────────────────────────────
@@ -224,3 +228,57 @@ def test_lecture_ia_json_en_texte(tmp_path):
 
     d = extraire_avec_ia([(doc, doc.name)], client=_TexteClient({}))
     assert d["apprenti_nom"] == "DURAND" and d["apprenti_prenom"] == "Paul"
+
+
+# ── Échéancier AKTO & convention ────────────────────────────────────────────
+
+def test_echeancier_identique_calculatrice_akto():
+    """12 durées (6 mois → 3 ans) relevées dans la calculatrice AKTO le 09/12/2026."""
+    import json
+    from app.echeancier import calculer_echeancier
+
+    cas = json.loads((Path(__file__).parent / "data" / "echeancier_akto.json").read_text(encoding="utf-8"))
+    for c in cas:
+        e = calculer_echeancier(c["npec"], date.fromisoformat(c["ds"]), date.fromisoformat(c["fs"]))
+        assert e.cout_total == c["total"], c
+        assert [[x.date.strftime("%d/%m/%Y"), x.montant, x.libelle] for x in e.echeances] == c["ech"], c
+
+
+def test_convention_npec_idcc_et_echeancier(tmp_path):
+    import zipfile
+    from lxml import etree
+    from app.docx_generators import generate_convention
+
+    data = {"employeur_denomination": "X", "employeur_idcc": "1501", "npec_annuel": 7491,
+            "contrat_debut": date(2026, 9, 1), "contrat_fin": date(2028, 8, 31),
+            "formation_debut": date(2026, 9, 1), "formation_fin": date(2028, 8, 31)}
+    out = generate_convention(data, tmp_path / "conv.docx")
+    root = etree.fromstring(zipfile.ZipFile(out).read("word/document.xml"))
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    texte = "".join(t.text or "" for t in root.findall(".//w:t", ns))
+    assert "NPEC ANNUEL\xa0: 7491 €" in texte
+    lignes = [["".join(t.text or "" for t in tc.findall(".//w:t", ns)) for tc in tr.findall("./w:tc", ns)]
+              for tr in root.findall(".//w:tbl", ns)[0].findall("./w:tr", ns)]
+    assert lignes[1][:2] == ["30/09/2026", "2 996,00 €"] or lignes[1][:2] == ["30/09/2026", "2 996,00 €"]
+    assert lignes[-1][0] == "TOTAL" and lignes[-1][2].replace(" ", " ") == "15 003,00 €"
+    assert len(lignes) == 1 + 7 + 1  # en-tête + 7 échéances AKTO + total (2 lignes ajoutées au modèle)
+
+
+# ── Codes CERFA (notice 51649#09) ───────────────────────────────────────────
+
+def test_codes_cerfa_officiels():
+    from app.config_loader import codes_config
+
+    c = codes_config()
+    assert c["diplomes"]["33"].endswith("CAP") and c["diplomes"]["41"].startswith("41 — Baccalauréat professionnel")
+    assert c["diplomes"]["54"].startswith("54 — Brevet de technicien") and "25" in c["diplomes"]
+    assert set(c["niveau_diplome_maitre"]) == {"0", "3", "4", "5", "6", "7", "8"}
+    assert c["derniere_classe"]["41"] == "41 — Interruption en classe de 3e"
+    assert "30" in c["type_employeur"] and "38" in c["type_contrat"]
+
+
+def test_fiche_soualah_codes_parcours():
+    d = extract_file(EX / "Fiche_Recapitulative_Contrat_Apprentissage_SOUALAH.pdf")
+    assert d["apprenti_derniere_classe"] == "41"   # « interruption en classe de 3ème »
+    assert d["apprenti_diplome_eleve"] == "13"     # « Obtenu : aucun »
+    assert d["maitre_niveau_diplome"] == "3"       # maître titulaire d'un CAP

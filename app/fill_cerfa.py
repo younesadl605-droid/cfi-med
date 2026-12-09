@@ -102,6 +102,7 @@ def build_fields(d: dict[str, Any], grille: GrilleRemuneration) -> list[dict[str
         {"field_id": "Zone de texte 8_52", "value": d.get("maitre_niveau_diplome", "")},
         {"field_id": "Case #C3#A0 cocher 6", "value": _yes(True)},
         # CONTRAT
+        {"field_id": "Zone de texte 8_54", "value": d.get("contrat_mode", "1")},  # mode contractuel (1 = durée limitée)
         {"field_id": "Zone de texte 8_71", "value": type_contrat},
         {"field_id": "Zone de texte 8_70", "value": d.get("contrat_derogation", "")},
         {"field_id": "Zone de texte 21_16", "value": d.get("contrat_conclusion_j", "")},

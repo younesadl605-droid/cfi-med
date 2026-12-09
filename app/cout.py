@@ -14,6 +14,7 @@ from datetime import date
 from typing import Any
 
 from app.config_loader import cfi_config, load_yaml
+from app.echeancier import calculer_echeancier
 from app.remuneration import (
     _cents,
     _d,
@@ -46,26 +47,47 @@ def duree_mois(debut: date, fin: date) -> int:
     return max(0, round(duree_jours(debut, fin) / 30.4375))
 
 
+_NPEC_IDCC: dict | None = None
+
+
+def _table_npec_idcc() -> dict:
+    global _NPEC_IDCC
+    if _NPEC_IDCC is None:
+        t = load_yaml("npec_idcc")
+        t["_index"] = {c: g["npec"] for g in t.get("groupes") or [] for c in g["idcc"]}
+        _NPEC_IDCC = t
+    return _NPEC_IDCC
+
+
 def npec_info(formation_key: str | None, d_concl: date, idcc: str | None = None) -> tuple[float | None, str]:
     """
     NPEC annuel applicable selon la date de conclusion et l'IDCC de l'employeur.
-    Retourne (montant, alerte éventuelle).
+    Contrats conclus depuis le 01/09/2026 : table AKTO par IDCC (config/npec_idcc.yaml).
+    Avant : valeurs historiques CFI (config/cfi.yaml). Retourne (montant, alerte éventuelle).
     """
     f = (cfi_config().get("formations") or {}).get(formation_key or "")
     if not f:
         return None, ""
-    code = "".join(c for c in str(idcc or "") if c.isdigit()).lstrip("0")
-    val, alerte = f.get("npec_annuel"), ""
+    digits = "".join(c for c in str(idcc or "") if c.isdigit())
+    code = digits.zfill(4) if digits else ""
+    t = _table_npec_idcc()
+    if formation_key in (t.get("formations") or []) and d_concl >= _d(t["applicable_depuis"]):
+        i = t["formations"].index(formation_key)
+        if not code:
+            return float(t["defaut"][i]), "IDCC de l'employeur non renseigné : NPEC le plus courant utilisé, à vérifier."
+        if code not in t["_index"]:
+            return float(t["defaut"][i]), (f"IDCC {code} absent de la calculatrice AKTO : NPEC le plus courant "
+                                           "utilisé, à vérifier.")
+        val = t["_index"][code][i]
+        if not val:
+            return None, (f"La calculatrice AKTO ne donne pas de NPEC pour l'IDCC {code} et cette formation : "
+                          "saisis-le à la main après vérification.")
+        return float(val), ""
+    val = f.get("npec_annuel")
     for h in sorted(f.get("npec_historique") or [], key=lambda x: str(x["depuis"])):
         if _d(h["depuis"]) <= d_concl:
-            par_idcc = {str(k): v for k, v in (h.get("par_idcc") or {}).items()}
-            if par_idcc and code in par_idcc:
-                val, alerte = par_idcc[code], ""
-            else:
-                val = h["montant"]
-                alerte = (f"NPEC de l'IDCC {code or '?'} non répertorié : valeur HCR utilisée, à vérifier "
-                          "dans la calculatrice AKTO.") if par_idcc else ""
-    return (float(val) if val is not None else None), alerte
+            val = h["montant"]
+    return (float(val) if val is not None else None), ""
 
 
 def npec_pour(formation_key: str | None, d_concl: date, idcc: str | None = None) -> float | None:
@@ -204,18 +226,23 @@ def simuler_cout(p: dict[str, Any]) -> dict[str, Any]:
     taux_charges = max(0.0, _float(p.get("charges_patronales_pct"), 0.0))
     charges = _cents(ech["total"] * taux_charges / 100)
 
-    # 2. Formation (prise en charge OPCO)
+    # 2. Formation (prise en charge OPCO) — même calcul que la calculatrice AKTO et la convention
     jours = duree_jours(d_debut, d_fin)
     npec_auto, npec_alerte = npec_info(formation_key, d_concl, idcc)
     npec = _float(p.get("npec_annuel")) or (npec_auto or 0.0)
     cout_cfa_annuel = _float(p.get("cout_cfa_annuel")) or npec
-    npec_prorata = _cents(npec / 365 * jours)
-    facture = _cents(cout_cfa_annuel / 365 * jours)
     part_cfg = load_yaml("aides")["participation_employeur"]
     participation = float(part_cfg["montant"]) if (
         niveau >= int(part_cfg["niveau_min"]) and d_concl >= _d(part_cfg["depuis"])) else 0.0
-    pec_opco = _cents(max(0.0, min(facture, npec_prorata) - participation))
-    reste_formation = _cents(max(0.0, facture - pec_opco))
+    ech_opco = calculer_echeancier(
+        npec, d_debut, d_fin,
+        cout_cfa_total=(cout_cfa_annuel * jours / 365) if cout_cfa_annuel != npec else None,
+        participation=participation,
+    ) if npec > 0 else None
+    facture = float(ech_opco.cout_total + ech_opco.reste_a_charge) if ech_opco else 0.0
+    npec_prorata = float(ech_opco.cout_total) if ech_opco else 0.0
+    pec_opco = float(ech_opco.prise_en_charge) if ech_opco else 0.0
+    reste_formation = float(ech_opco.reste_a_charge) if ech_opco else 0.0
 
     # 3. Aides
     aides = [
@@ -225,7 +252,8 @@ def simuler_cout(p: dict[str, Any]) -> dict[str, Any]:
                       deja_percue=_bool(p.get("aide_deja_percue"))),
         aide_eft_hcr(hcr=hcr, d_concl=d_concl, d_debut=d_debut, d_fin=d_fin, rqth=rqth,
                      titre_eligible=bool(f.get("eft_hcr"))),
-        aide_agefiph(rqth=rqth, cdi=(p.get("type_contrat_duree") == "cdi"), d_debut=d_debut, d_fin=d_fin),
+        aide_agefiph(rqth=rqth, cdi=(str(p.get("contrat_mode") or "") == "2" or p.get("type_contrat_duree") == "cdi"),
+                     d_debut=d_debut, d_fin=d_fin),
     ]
     total_aides = _cents(sum(a["montant"] for a in aides))
 
@@ -260,6 +288,7 @@ def simuler_cout(p: dict[str, Any]) -> dict[str, Any]:
             "npec_annuel": npec, "cout_cfa_annuel": cout_cfa_annuel, "jours": jours,
             "cout_facture": facture, "npec_prorata": npec_prorata, "pec_opco": pec_opco,
             "participation_obligatoire": participation, "reste_a_charge": reste_formation,
+            "echeancier": ech_opco.as_dict()["echeances"] if ech_opco else [],
         },
         "aides": aides,
         "total_aides": total_aides,
@@ -271,6 +300,6 @@ def simuler_cout(p: dict[str, Any]) -> dict[str, Any]:
             "Montants prévisionnels, sans valeur d'accord de financement (comme la calculatrice AKTO).",
             "Salaires : SMIC/SMC connus à ce jour, mois incomplets au prorata des jours.",
             "Charges patronales : non incluses (comme AKTO), sauf taux saisi — la réduction générale (RGDU) s'applique aussi aux apprentis.",
-            "Prise en charge OPCO = NPEC / 365 × jours de contrat.",
+            "Prise en charge OPCO = NPEC / 365 × jours de contrat, échéancier identique à la calculatrice AKTO.",
         ],
     }

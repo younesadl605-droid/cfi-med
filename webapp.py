@@ -140,6 +140,16 @@ def api_cout(payload: dict):
         raise HTTPException(400, str(e)) from e
 
 
+@app.get("/api/npec")
+def api_npec(formation_key: str = "", idcc: str = "", d_concl: str = ""):
+    """NPEC annuel selon la formation, l'IDCC de l'employeur et la date de conclusion."""
+    from app.cout import npec_info
+    from app.pipeline import parse_date
+
+    val, alerte = npec_info(formation_key, parse_date(d_concl or None), idcc)
+    return {"npec": val, "alerte": alerte}
+
+
 @app.post("/api/check")
 def api_check(payload: dict):
     """Contrôles de cohérence non bloquants (SIRET, NIR, dates, âge…)."""

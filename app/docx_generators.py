@@ -8,6 +8,8 @@ import zipfile
 from datetime import date, timedelta
 from pathlib import Path
 
+from app.echeancier import calculer_echeancier
+
 from app.config_loader import MODELES_DIR
 
 
@@ -158,8 +160,19 @@ def _fill_npec_table(xml: str, rows: list[tuple[str, str, str, str]]) -> str:
     if not tables:
         return xml
 
+    import copy
+
     tbl = tables[0]
     trs = tbl.findall("./w:tr", NS)
+    # Plus d'échéances que de lignes dans le modèle : copie conforme de la dernière ligne (même style)
+    while len(trs) - 1 < len(rows) and len(trs) > 1:
+        clone = copy.deepcopy(trs[-1])
+        trs[-1].addnext(clone)
+        trs = tbl.findall("./w:tr", NS)
+    # Lignes du modèle non utilisées : on efface seulement le texte (mise en forme intacte)
+    for tr in trs[len(rows) + 1:]:
+        for t in tr.findall(".//w:t", NS):
+            t.text = ""
     for i, values in enumerate(rows):
         ri = i + 1
         if ri >= len(trs):
@@ -283,15 +296,12 @@ def generate_convention(data: dict, output_path: Path | str) -> Path:
     heures = str(data.get("formation_heures") or "420")
     heures_dist = str(data.get("formation_heures_distance") or "0")
     npec = float(data.get("npec_annuel") or 8094)
-    total = _npec_prorata(npec, debut_ctr, fin_ctr)
-    if abs(total - npec) < 50:
-        total = float(npec)
-    p1 = round(total * 0.50, 2)
-    p2 = round(total * 0.25, 2)
-    p3 = round(total - p1 - p2, 2)
-    e1 = debut_form + timedelta(days=30)
-    e2 = _add_months(debut_form, 6)
-    e3 = _add_months(debut_form, 9)
+    # Échéancier de prise en charge OPCO identique à la calculatrice AKTO (règles 07/2025)
+    ech = calculer_echeancier(
+        npec, debut_ctr, fin_ctr,
+        cout_cfa_total=float(data.get("cout_cfa_total") or 0) or None,
+        participation=float(data.get("participation_employeur") or 0),
+    )
     date_sig = data.get("date_signature") or _fmt(date.today())
     npec_txt = str(int(npec)) if npec == int(npec) else str(npec)
 
@@ -359,15 +369,10 @@ def generate_convention(data: dict, output_path: Path | str) -> Path:
     ]
 
     xml = _rewrite_paragraphs(xml, exact=exact, partial=partial)
-    xml = _fill_npec_table(
-        xml,
-        [
-            (_fmt(e1), _money_fr(p1), _money_fr(p1), "0"),
-            (_fmt(e2), _money_fr(p2), _money_fr(p2), "0"),
-            (_fmt(e3), _money_fr(p3), _money_fr(p3), "0"),
-            ("TOTAL", _money_fr(total), _money_fr(total), "0"),
-        ],
-    )
+    lignes = [(_fmt(e.date), _money_fr(e.montant), _money_fr(e.montant), "0") for e in ech.echeances]
+    lignes.append(("TOTAL", _money_fr(ech.cout_total + ech.reste_a_charge), _money_fr(ech.prise_en_charge),
+                   _money_fr(ech.reste_a_charge) if ech.reste_a_charge else "0"))
+    xml = _fill_npec_table(xml, lignes)
     return _pack_docx(template, output_path, xml)
 
 

@@ -127,7 +127,24 @@ def _npec(p: dict[str, Any], d_concl: date) -> float:
         pass
     from app.cout import npec_pour
 
-    return npec_pour(p.get("formation_key"), d_concl, p.get("employeur_idcc")) or 0.0
+    val = npec_pour(p.get("formation_key"), d_concl, p.get("employeur_idcc"))
+    if not val:
+        raise ValueError("NPEC introuvable pour cette formation et cet IDCC : saisis le NPEC annuel dans l'onglet "
+                         "Formation (valeur de la calculatrice AKTO).")
+    return val
+
+
+def _participation(p: dict[str, Any], d_concl: date) -> float:
+    """Participation obligatoire employeur (750 €) : diplôme de niveau 6 ou plus, contrat conclu depuis le 01/07/2025."""
+    cfg = load_yaml("aides")["participation_employeur"]
+    f = (cfi_config().get("formations") or {}).get(p.get("formation_key") or "") or {}
+    try:
+        niveau = int(p.get("diplome_niveau") or f.get("niveau") or 0)
+    except ValueError:
+        niveau = 0
+    if niveau >= int(cfg["niveau_min"]) and d_concl >= parse_date(cfg["depuis"]):
+        return float(cfg["montant"])
+    return 0.0
 
 
 def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
@@ -231,6 +248,7 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         "maitre_niveau_diplome": str(p.get("maitre_niveau_diplome") or ""),
         "contrat_type": str(p.get("contrat_type") or "11"),
         "contrat_derogation": str(p.get("contrat_derogation") or ""),
+        "contrat_mode": str(p.get("contrat_mode") or "1"),
         "contrat_duree_h": str(int(p.get("contrat_duree_h") or 35)),
         "contrat_duree_min": f"{int(p.get('contrat_duree_min') or 0):02d}",
         "machines_dangereuses": False,
@@ -245,6 +263,7 @@ def generate_documents(p: dict[str, Any]) -> dict[str, Any]:
         "contrat_debut": d_debut,
         "contrat_fin": d_fin,
         "npec_annuel": _npec(p, d_concl),
+        "participation_employeur": _participation(p, d_concl),
         "opco": str(p.get("opco") or "AKTO"),
         "date_signature": d_concl.strftime("%d/%m/%Y"),
         "fait_a": "Marseille",

@@ -124,7 +124,8 @@
     <div class="sub">Représentant légal (apprenti mineur)</div><div class="grid" id="g-rep"></div></div>
   <div id="p-mai" class="panel"><h2>Maître d’apprentissage</h2><div class="grid" id="g-mai"></div></div>
   <div id="p-ctr" class="panel"><h2>Contrat & rémunération</h2><div class="grid" id="g-ctr"></div><div id="remuBox" style="margin-top:1rem"></div></div>
-  <div id="p-form" class="panel"><h2>Formation</h2><div class="banner" id="formBanner"></div><div class="grid" id="g-form"></div></div>
+  <div id="p-form" class="panel"><h2>Formation</h2><div class="banner" id="formBanner"></div><div class="grid" id="g-form"></div>
+    <div class="sub">Échéancier de prise en charge OPCO (repris dans la convention)</div><div id="echBox"></div></div>
 
   <div id="p-cout" class="panel">
     <h2>Coût du contrat & aides — estimation employeur</h2>
@@ -135,8 +136,6 @@
           <select id="effectif_tranche"><option value="m250">Moins de 250 salariés</option><option value="p250">250 salariés et plus</option></select></label>
         <label id="quotaWrap" class="hidden" style="flex-direction:row;align-items:center;gap:.5rem;font-weight:500">
           <input type="checkbox" id="quota_250"> Objectif 5 % d’alternants (ou +10 %) atteint au 31/12</label>
-        <label>Contrat
-          <select id="type_contrat_duree"><option value="cdd">CDD (durée limitée)</option><option value="cdi">CDI</option></select></label>
         <label>Coût annuel facturé par le CFA (€) <small>vide = NPEC</small>
           <input id="cout_cfa_annuel" type="number" min="0" step="1"></label>
         <label>Charges patronales estimées (% du brut) <small>non incluses par AKTO — facultatif</small>
@@ -201,13 +200,13 @@ const FIELDS = ["employeur_denomination","employeur_siret","employeur_type","emp
   "apprenti_nom","apprenti_nom_usage","apprenti_prenom","apprenti_nir","apprenti_dn","apprenti_sexe","apprenti_dept_naissance",
   "apprenti_commune_naissance","apprenti_nationalite","apprenti_regime_social","apprenti_rqth","apprenti_num_voie","apprenti_voie",
   "apprenti_complement","apprenti_cp","apprenti_commune","apprenti_tel","apprenti_mail","apprenti_situation_avant",
-  "apprenti_dernier_diplome","apprenti_derniere_classe","apprenti_intitule_diplome",
+  "apprenti_dernier_diplome","apprenti_derniere_classe","apprenti_diplome_eleve","apprenti_intitule_diplome",
   "rep_nom","rep_num_voie","rep_voie","rep_cp","rep_commune","rep_mail",
   "maitre_nom","maitre_prenom","maitre_dn","maitre_mail","maitre_emploi","maitre_diplome","maitre_niveau_diplome",
-  "contrat_type","contrat_derogation","annee_depart","d_concl","d_debut","d_fin","d_pratique","contrat_duree_h","contrat_duree_min","smic_val",
+  "contrat_type","contrat_mode","contrat_derogation","annee_depart","d_concl","d_debut","d_fin","d_pratique","contrat_duree_h","contrat_duree_min","smic_val",
   "formation_key","diplome_intitule","diplome_rncp","diplome_code","diplome_code_type","formation_heures","formation_heures_distance",
   "d_cfa","d_exam","npec_annuel","opco",
-  "effectif_tranche","quota_250","type_contrat_duree","cout_cfa_annuel","charges_patronales_pct","aide_deja_percue"];
+  "effectif_tranche","quota_250","cout_cfa_annuel","charges_patronales_pct","aide_deja_percue"];
 
 function collect(){
   const out = {};
@@ -239,29 +238,35 @@ function loadDraft(){
 }
 
 /* ── Formation, NPEC, SMIC ── */
-function npecAuto(){
-  const key = $("formation_key")?.value; const f = META.formations[key]; if(!f) return null;
-  const d = $("d_concl").value || $("d_debut").value || new Date().toISOString().slice(0,10);
-  const idcc = ($("employeur_idcc").value||"").replace(/\D/g,"").replace(/^0+/,"");
-  let val = f.npec_annuel, warn = "";
-  (f.npec_historique||[]).slice().sort((a,b)=>String(a.depuis).localeCompare(String(b.depuis))).forEach(h => {
-    if(String(h.depuis) <= d){
-      if(h.par_idcc && idcc && h.par_idcc[idcc] !== undefined){ val = h.par_idcc[idcc]; warn = ""; }
-      else { val = h.montant; warn = h.par_idcc ? `IDCC ${idcc||"?"} non répertorié : NPEC HCR utilisé, à vérifier sur AKTO.` : ""; }
-    }
-  });
-  return {val, warn, f};
+let NPEC = {val:null, warn:""};
+async function fetchNpec(){
+  const key = $("formation_key")?.value; if(!key) return;
+  const q = new URLSearchParams({formation_key:key, idcc:$("employeur_idcc").value||"", d_concl:$("d_concl").value||$("d_debut").value||""});
+  try { const j = await (await fetch("/api/npec?"+q)).json(); NPEC = {val:j.npec, warn:j.alerte||""}; } catch(e){ NPEC = {val:null, warn:""}; }
+  renderNpec();
 }
-function updateNpec(){
-  const a = npecAuto(); if(!a) return;
-  if(!manual.npec_annuel) $("npec_annuel").value = a.val;
-  const f = a.f;
-  $("formBanner").innerHTML = `<b>${esc(f.label)}</b> · niveau ${esc(f.niveau)} · type CERFA <b>${esc(f.code_type)}</b> · code <b>${esc(f.code_diplome)}</b> · RNCP <b>${esc(f.rncp)}</b> · NPEC <b>${eur(a.val)}</b> /an`
-    + (manual.npec_annuel ? ` <span class="note">(saisi à la main — <a href="#" id="npecReset">revenir au NPEC officiel</a>)</span>` : ` <span class="note">(selon date de conclusion et IDCC)</span>`)
-    + (a.warn ? `<div class="warn msg" style="margin:.5rem 0 0">${esc(a.warn)}</div>` : "")
-    + (f.npec_note ? `<div class="note" style="margin-top:.35rem">${esc(f.npec_note)}</div>` : "");
-  const r = $("npecReset"); if(r) r.onclick = e => { e.preventDefault(); manual.npec_annuel = false; updateNpec(); onChange(); };
-  if($("cout_cfa_annuel")) $("cout_cfa_annuel").placeholder = `NPEC : ${a.val}`;
+function updateNpec(){ fetchNpec(); }
+function renderNpec(){
+  const f = META.formations[$("formation_key")?.value]; if(!f) return;
+  if(!manual.npec_annuel && NPEC.val) $("npec_annuel").value = NPEC.val;
+  const val = Number($("npec_annuel").value) || NPEC.val || 0;
+  $("formBanner").innerHTML = `<b>${esc(f.label)}</b> · niveau ${esc(f.niveau)} · code CERFA <b>${esc(f.code_type)}</b> · code diplôme <b>${esc(f.code_diplome)}</b> · RNCP <b>${esc(f.rncp)}</b> · NPEC <b>${eur(val)}</b> /an`
+    + (manual.npec_annuel ? ` <span class="note">(saisi à la main — <a href="#" id="npecReset">revenir au NPEC AKTO</a>)</span>` : ` <span class="note">(calculatrice AKTO, selon IDCC et date de conclusion)</span>`)
+    + (NPEC.warn && !manual.npec_annuel ? `<div class="warn msg" style="margin:.5rem 0 0">${esc(NPEC.warn)}</div>` : "");
+  const r = $("npecReset"); if(r) r.onclick = e => { e.preventDefault(); manual.npec_annuel = false; fetchNpec(); onChange(); };
+  if($("cout_cfa_annuel")) $("cout_cfa_annuel").placeholder = `NPEC : ${val}`;
+  if(currentTab==="form") refreshEch();
+}
+async function refreshEch(){
+  const box = $("echBox"); if(!box) return;
+  try {
+    const r = await fetch("/api/cout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(collect())});
+    const j = await r.json(); if(!r.ok) throw new Error(j.detail||"erreur");
+    const f = j.formation, rows = (f.echeancier||[]).map(e => `<tr><td>${frDate(e.date)}</td><td>${esc(e.libelle)}</td><td class="num">${eur(e.montant)}</td></tr>`).join("");
+    box.innerHTML = rows ? `<table><thead><tr><th>Échéance</th><th>Part</th><th class="num">Montant</th></tr></thead><tbody>${rows}
+      <tr><th>Total pris en charge (${f.jours} jours × NPEC / 365)</th><th></th><th class="num">${eur(f.pec_opco)}</th></tr></tbody></table>
+      ${f.reste_a_charge?`<div class="warn msg">Reste à charge employeur : ${eur(f.reste_a_charge)}</div>`:""}` : `<p class="note">Choisis la formation et les dates du contrat.</p>`;
+  } catch(e){ box.innerHTML = `<p class="note">Échéancier indisponible : ${esc(e.message)}</p>`; }
 }
 function applyFormation(key, overwrite=true){
   const f = META.formations[key]; if(!f) return;
@@ -298,6 +303,7 @@ function showTab(key){
   if(key==="gen"){ renderRecap(); runChecks(); }
   if(key==="ctr") refreshRemu();
   if(key==="cout") refreshCout();
+  if(key==="form") refreshEch();
   window.scrollTo({top:0, behavior:"smooth"});
 }
 function addNav(){
@@ -444,8 +450,9 @@ function buildForms(){
     field("apprenti_tel","Téléphone","tel"),
     field("apprenti_mail","Mail","email"),
     field("apprenti_situation_avant","Situation avant contrat","select", opts(C.situation_avant_contrat)),
-    field("apprenti_dernier_diplome","Dernier diplôme / plus élevé","select", opts(C.diplome_plus_eleve)),
-    field("apprenti_derniere_classe","Dernière classe","select", opts(C.derniere_classe, true)),
+    field("apprenti_dernier_diplome","Dernier diplôme ou titre préparé","select", opts(C.diplomes)),
+    field("apprenti_derniere_classe","Dernière année ou classe suivie","select", opts(C.derniere_classe, true)),
+    field("apprenti_diplome_eleve","Diplôme ou titre le plus élevé obtenu","select", opts(C.diplomes)),
     field("apprenti_intitule_diplome","Intitulé précis du dernier diplôme"),
   ].join("");
   $("g-rep").innerHTML = [
@@ -463,10 +470,11 @@ function buildForms(){
     field("maitre_mail","Mail","email"),
     field("maitre_emploi","Emploi occupé"),
     field("maitre_diplome","Diplôme"),
-    field("maitre_niveau_diplome","Niveau diplôme","select", opts(C.niveau_diplome_maitre, true)),
+    field("maitre_niveau_diplome","Niveau du diplôme le plus élevé","select", opts(C.niveau_diplome_maitre, true)),
   ].join("");
   $("g-ctr").innerHTML = [
     field("contrat_type","Type de contrat","select", opts(C.type_contrat), true),
+    field("contrat_mode","Mode contractuel","select", opts(C.mode_contractuel), true),
     field("contrat_derogation","Dérogation","select", opts(C.type_derogation, true)),
     field("annee_depart","Année de départ de la rémunération","select", `<option value="1">1ʳᵉ année</option><option value="2">2ᵉ année</option><option value="3">3ᵉ année</option>`),
     field("d_concl","Conclusion (signature)","date","",true),
@@ -483,7 +491,7 @@ function buildForms(){
     field("diplome_intitule","Intitulé diplôme","text","",true),
     field("diplome_rncp","RNCP","text","",true),
     field("diplome_code","Code diplôme","text","",true),
-    field("diplome_code_type","Code type diplôme (CERFA)","select", opts(C.code_type_diplome)),
+    field("diplome_code_type","Diplôme ou titre visé (code CERFA)","select", opts(C.diplomes)),
     field("formation_heures","Heures formation","number"),
     field("formation_heures_distance","Dont à distance","number"),
     field("d_cfa","Début formation CFA","date","",true),
@@ -498,6 +506,9 @@ function setDefaults(){
   $("apprenti_regime_social").value = META.defaults.regime_social || "2";
   $("apprenti_nationalite").value = META.defaults.nationalite || "1";
   $("contrat_type").value = META.defaults.type_contrat || "11";
+  $("contrat_mode").value = "1";
+  $("apprenti_dernier_diplome").value = "13";
+  $("apprenti_diplome_eleve").value = "13";
   $("contrat_derogation").value = "";
   $("contrat_duree_h").value = 35;
   $("contrat_duree_min").value = 0;
@@ -518,12 +529,14 @@ const refreshLater = debounce(() => {
   runChecks();
   if(currentTab==="ctr") refreshRemu();
   if(currentTab==="cout") refreshCout();
+  if(currentTab==="form") refreshEch();
 }, 450);
 function onChange(e){
   const id = e?.target?.id;
   if(id==="npec_annuel") manual.npec_annuel = true;
   if(id==="formation_key") applyFormation(e.target.value, true);
   if(["d_concl","d_debut","employeur_idcc"].includes(id)) updateNpec();
+  if(id==="npec_annuel") renderNpec();
   if(id==="d_debut") refreshSmicHint();
   if(id==="employeur_idcc") $("use_hcr").checked = ($("employeur_idcc").value||"").replace(/\D/g,"") === "1979";
   if(id==="employeur_effectif") syncEffectif();

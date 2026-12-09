@@ -74,6 +74,11 @@ def controler(p: dict[str, Any]) -> list[dict[str, str]]:
     if not dn:
         add("erreur", "app", "Date de naissance de l'apprenti manquante.")
 
+    if not g("apprenti_derniere_classe"):
+        add("alerte", "app", "Dernière année ou classe suivie : champ obligatoire pour AKTO.")
+    if not g("maitre_niveau_diplome"):
+        add("alerte", "mai", "Niveau de diplôme du maître d'apprentissage manquant.")
+
     # Contrat
     d_concl = parse_date(p.get("d_concl")) if g("d_concl") else None
     d_debut = parse_date(p.get("d_debut")) if g("d_debut") else None

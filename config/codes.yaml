@@ -1,10 +1,17 @@
-# Codes notice CERFA 10103*14 / notice 51649 / AKTO
-# Tous les choix possibles pour les listes déroulantes de l'app
+# Codes du CERFA FA13 n°10103*14 — notice officielle n°51649#09
+# (service-public.gouv.fr ; identiques à la notice guidée AKTO). Vérifiés le 09/12/2026.
+# Tous les choix possibles pour les listes déroulantes de l'app.
+
+mode_contractuel:
+  "1": "1 — À durée limitée"
+  "2": "2 — Dans le cadre d'un CDI"
+  "3": "3 — Entreprise de travail temporaire"
+  "4": "4 — Activités saisonnières à deux employeurs"
 
 type_employeur:
-  "11": "11 — Entreprise inscrite au RM / RE (Alsace-Moselle)"
-  "12": "12 — Entreprise inscrite uniquement au RCS"
-  "13": "13 — Entreprise MSA (agricole)"
+  "11": "11 — Entreprise inscrite au répertoire des métiers ou au registre des entreprises (Alsace-Moselle)"
+  "12": "12 — Entreprise inscrite uniquement au registre du commerce et des sociétés"
+  "13": "13 — Entreprise dont les salariés relèvent de la MSA"
   "14": "14 — Profession libérale"
   "15": "15 — Association"
   "16": "16 — Autre employeur privé"
@@ -15,36 +22,38 @@ type_employeur:
   "25": "25 — Établissement public hospitalier"
   "26": "26 — Établissement public local d'enseignement"
   "27": "27 — Établissement public administratif de l'État"
-  "28": "28 — Établissement public administratif local (EPCI…)"
+  "28": "28 — Établissement public administratif local (y compris EPCI)"
   "29": "29 — Autre employeur public"
+  "30": "30 — Établissement public industriel et commercial"
 
 employeur_specifique:
-  "0": "0 — Aucun"
+  "0": "0 — Aucun de ces cas"
   "1": "1 — Entreprise de travail temporaire"
   "2": "2 — Groupement d'employeurs"
   "3": "3 — Employeur saisonnier"
-  "4": "4 — Apprentissage familial (employeur membre de la famille)"
+  "4": "4 — Apprentissage familial : l'employeur est un ascendant de l'apprenti"
 
-# ⚠️ NE PAS confondre avec type d'employeur (11–16 / 21–29)
+# ⚠️ NE PAS confondre avec type d'employeur (11–16 / 21–30)
 type_contrat:
   "11": "11 — Premier contrat d'apprentissage de l'apprenti"
-  "21": "21 — Nouveau contrat, même employeur (précédent terminé)"
-  "22": "22 — Nouveau contrat, autre employeur (précédent terminé)"
-  "23": "23 — Nouveau contrat, précédent rompu"
+  "21": "21 — Nouveau contrat, précédent terminé chez le même employeur"
+  "22": "22 — Nouveau contrat, précédent terminé chez un autre employeur"
+  "23": "23 — Nouveau contrat, précédent contrat rompu"
   "31": "31 — Avenant : modification de la situation juridique de l'employeur"
   "32": "32 — Avenant : changement d'employeur (contrat saisonnier)"
-  "33": "33 — Avenant : prolongation suite à échec à l'examen"
-  "34": "34 — Avenant : prolongation suite à reconnaissance TH"
-  "35": "35 — Avenant : modification du diplôme préparé"
-  "36": "36 — Avenant : autres changements (maître, durée, CFA…)"
+  "33": "33 — Avenant : prolongation suite à un échec à l'examen"
+  "34": "34 — Avenant : prolongation suite à reconnaissance travailleur handicapé"
+  "35": "35 — Avenant : diplôme supplémentaire (art. L6222-22-1)"
+  "36": "36 — Avenant : autres changements (maître, durée hebdo, réduction de durée…)"
   "37": "37 — Avenant : modification du lieu d'exécution du contrat"
+  "38": "38 — Avenant : modification du lieu principal de la formation théorique"
 
 type_derogation:
   "": "Aucune dérogation"
   "11": "11 — Âge de l'apprenti inférieur à 16 ans"
   "12": "12 — Âge supérieur à 29 ans (cas spécifiques)"
-  "21": "21 — Réduction de la durée du contrat / période d'apprentissage"
-  "22": "22 — Allongement de la durée du contrat / période d'apprentissage"
+  "21": "21 — Réduction de la durée du contrat ou de la période d'apprentissage"
+  "22": "22 — Allongement de la durée du contrat ou de la période d'apprentissage"
   "50": "50 — Cumul de dérogations"
   "60": "60 — Autre dérogation"
 
@@ -54,8 +63,8 @@ sexe:
 
 nationalite:
   "1": "1 — Française"
-  "2": "2 — Union européenne (hors France)"
-  "3": "3 — Hors Union européenne"
+  "2": "2 — Union européenne"
+  "3": "3 — Étranger hors Union européenne"
 
 regime_social:
   "1": "1 — MSA"
@@ -63,87 +72,93 @@ regime_social:
 
 situation_avant_contrat:
   "1": "1 — Scolaire"
-  "2": "2 — Prépa-apprentissage"
+  "2": "2 — Prépa apprentissage"
   "3": "3 — Étudiant"
   "4": "4 — Contrat d'apprentissage"
   "5": "5 — Contrat de professionnalisation"
   "6": "6 — Contrat aidé"
-  "7": "7 — En formation au CFA sans contrat (1er avenant)"
-  "8": "8 — En formation au CFA sans contrat (2e avenant)"
-  "9": "9 — Mobilité à l'étranger"
+  "7": "7 — En formation au CFA sous statut de stagiaire, avant contrat"
+  "8": "8 — En formation au CFA sans contrat, suite à rupture d'un précédent contrat"
+  "9": "9 — Autres situations sous statut de stagiaire de la formation professionnelle"
   "10": "10 — Salarié"
   "11": "11 — Personne à la recherche d'un emploi (inscrite ou non à France Travail)"
   "12": "12 — Inactif"
 
-# Diplôme / titre le plus élevé obtenu (codes notice)
-diplome_plus_eleve:
-  "13": "13 — Aucun diplôme ni titre"
-  "14": "14 — Brevet des collèges (DNB, BEPC…)"
-  "25": "25 — CAP"
-  "26": "26 — BEP"
-  "33": "33 — Mention complémentaire de niveau CAP/BEP"
-  "34": "34 — Baccalauréat professionnel"
-  "35": "35 — Baccalauréat général"
-  "36": "36 — Baccalauréat technologique"
-  "37": "37 — Brevet professionnel / BT / BMA"
-  "38": "38 — Autre diplôme ou titre de niveau bac"
-  "41": "41 — BTS"
-  "42": "42 — DUT"
-  "43": "43 — Autre diplôme ou titre de niveau bac+2"
-  "44": "44 — Licence professionnelle"
-  "45": "45 — Licence générale"
-  "46": "46 — Autre diplôme ou titre de niveau bac+3/4"
-  "47": "47 — Master"
-  "48": "48 — Diplôme d'ingénieur"
-  "49": "49 — Doctorat"
-  "50": "50 — Autre diplôme ou titre de niveau bac+5 et plus"
-
-# Dernière classe / année suivie (codes notice)
-derniere_classe:
-  "40": "40 — 3ème ou collège"
-  "41": "41 — 2nde pro / CAP 1re année"
-  "42": "42 — 1re pro / CAP 2e année"
-  "43": "43 — Terminale pro"
-  "50": "50 — CAP obtenu"
-  "51": "51 — BEP obtenu"
-  "60": "60 — 2nde générale / techno"
-  "61": "61 — 1re générale / techno"
-  "62": "62 — Terminale générale / techno"
-  "70": "70 — Enseignement supérieur (bac+1 à bac+2)"
-  "71": "71 — Enseignement supérieur (bac+3 et plus)"
-  "80": "80 — Autre"
-
-# Code type de diplôme préparé (CERFA)
-code_type_diplome:
-  "21": "21 — Diplôme ministériel niveau CAP/BEP (niv. 3)"
-  "22": "22 — Diplôme ministériel niveau bac (niv. 4)"
-  "23": "23 — Diplôme ministériel niveau bac+2 (niv. 5)"
-  "24": "24 — Diplôme ministériel niveau bac+3/4 (niv. 6)"
-  "25": "25 — Diplôme ministériel niveau bac+5 (niv. 7)"
-  "26": "26 — Diplôme ministériel niveau doctorat (niv. 8)"
-  "31": "31 — Titre professionnel ministériel niv. CAP/BEP"
-  "32": "32 — Titre professionnel ministériel niv. bac"
-  "33": "33 — CAP (Éducation nationale)"
-  "34": "34 — BEP"
-  "35": "35 — Mention complémentaire"
-  "36": "36 — Bac pro"
-  "37": "37 — Brevet professionnel / BMA"
-  "38": "38 — Autre diplôme ou titre de niveau CAP/BEP (TFP…)"
-  "39": "39 — Autre diplôme ou titre de niveau bac"
+# Diplômes et titres — MÊME liste pour : dernier diplôme préparé, diplôme le plus élevé
+# obtenu (rubrique apprenti) et diplôme ou titre visé (rubrique formation).
+diplomes:
+  "80": "80 — Doctorat"
+  "73": "73 — Master"
+  "75": "75 — Diplôme d'ingénieur"
+  "76": "76 — Diplôme d'école de commerce"
+  "79": "79 — Autre diplôme ou titre de niveau bac+5 ou plus"
+  "62": "62 — Licence professionnelle"
+  "63": "63 — Licence générale"
+  "64": "64 — Bachelor universitaire de technologie (BUT)"
+  "69": "69 — Autre diplôme ou titre de niveau bac+3 ou 4"
+  "54": "54 — Brevet de technicien supérieur (BTS)"
+  "55": "55 — Diplôme universitaire de technologie (DUT)"
+  "58": "58 — Autre diplôme ou titre de niveau bac+2"
   "41": "41 — Baccalauréat professionnel"
-  "42": "42 — BTS"
-  "43": "43 — DUT / BUT"
-  "44": "44 — Autre diplôme ou titre de niveau bac+2"
-  "45": "45 — Licence pro"
-  "46": "46 — Autre diplôme ou titre de niveau bac+3/4"
-  "47": "47 — Master / diplôme d'ingénieur"
-  "48": "48 — Autre diplôme ou titre de niveau bac+5 et plus"
+  "42": "42 — Baccalauréat général"
+  "43": "43 — Baccalauréat technologique"
+  "44": "44 — Diplôme de spécialisation professionnelle"
+  "49": "49 — Autre diplôme ou titre de niveau bac"
+  "33": "33 — CAP"
+  "34": "34 — BEP"
+  "35": "35 — Certificat de spécialisation (ex-mention complémentaire)"
+  "38": "38 — Autre diplôme ou titre de niveau CAP/BEP (dont TFP)"
+  "25": "25 — Diplôme national du brevet (DNB)"
+  "26": "26 — Certificat de formation générale"
+  "13": "13 — Aucun diplôme ni titre professionnel"
 
+# Anciennes clés conservées pour compatibilité : même liste officielle
+diplome_plus_eleve: &diplomes_officiels
+  "80": "80 — Doctorat"
+  "73": "73 — Master"
+  "75": "75 — Diplôme d'ingénieur"
+  "76": "76 — Diplôme d'école de commerce"
+  "79": "79 — Autre diplôme ou titre de niveau bac+5 ou plus"
+  "62": "62 — Licence professionnelle"
+  "63": "63 — Licence générale"
+  "64": "64 — Bachelor universitaire de technologie (BUT)"
+  "69": "69 — Autre diplôme ou titre de niveau bac+3 ou 4"
+  "54": "54 — Brevet de technicien supérieur (BTS)"
+  "55": "55 — Diplôme universitaire de technologie (DUT)"
+  "58": "58 — Autre diplôme ou titre de niveau bac+2"
+  "41": "41 — Baccalauréat professionnel"
+  "42": "42 — Baccalauréat général"
+  "43": "43 — Baccalauréat technologique"
+  "44": "44 — Diplôme de spécialisation professionnelle"
+  "49": "49 — Autre diplôme ou titre de niveau bac"
+  "33": "33 — CAP"
+  "34": "34 — BEP"
+  "35": "35 — Certificat de spécialisation (ex-mention complémentaire)"
+  "38": "38 — Autre diplôme ou titre de niveau CAP/BEP (dont TFP)"
+  "25": "25 — Diplôme national du brevet (DNB)"
+  "26": "26 — Certificat de formation générale"
+  "13": "13 — Aucun diplôme ni titre professionnel"
+code_type_diplome: *diplomes_officiels
+
+# Dernière année ou classe suivie par l'apprenti
+derniere_classe:
+  "01": "01 — Dernière année du cycle suivie, diplôme ou titre obtenu"
+  "11": "11 — 1re année du cycle validée (cycle non achevé)"
+  "12": "12 — 1re année du cycle non validée (échec aux examens, interruption)"
+  "21": "21 — 2e année du cycle validée (cycle non achevé)"
+  "22": "22 — 2e année du cycle non validée"
+  "31": "31 — 3e année validée (cycles adaptés)"
+  "32": "32 — 3e année non validée (cycles adaptés)"
+  "40": "40 — Fin du 1er cycle du secondaire (collège)"
+  "41": "41 — Interruption en classe de 3e"
+  "42": "42 — Interruption en classe de 4e"
+
+# Niveau de diplôme du maître d'apprentissage (code à 1 chiffre)
 niveau_diplome_maitre:
-  "01": "01 — Niveau 1 / sans diplôme"
-  "02": "02 — CAP / BEP / niv. 3"
-  "03": "03 — Bac / niv. 4"
-  "04": "04 — Bac+2 / niv. 5"
-  "05": "05 — Bac+3 / Licence / niv. 6"
-  "06": "06 — Bac+5 / Master / niv. 7"
-  "07": "07 — Doctorat / niv. 8"
+  "0": "0 — Aucun diplôme"
+  "3": "3 — CAP, BEP"
+  "4": "4 — Baccalauréat"
+  "5": "5 — DEUG, BTS, DUT, DEUST"
+  "6": "6 — Licence, licence professionnelle, BUT, maîtrise"
+  "7": "7 — Master, DEA, DESS, diplôme d'ingénieur"
+  "8": "8 — Doctorat, habilitation à diriger des recherches"

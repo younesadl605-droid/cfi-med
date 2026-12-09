@@ -89,6 +89,7 @@ CERFA_FIELD_MAP: dict[str, str] = {
     "Zone de texte 8_68": "contrat_duree_h",
     "Zone de texte 8_69": "contrat_duree_min",
     "Zone de texte 8_77": "diplome_code_type",
+    "Zone de texte 8_54": "contrat_mode",
     "Zone de texte 8_100": "diplome_intitule",
     "Zone de texte 8_75": "diplome_code",
     "Zone de texte 8_76": "diplome_rncp",
@@ -814,6 +815,18 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
         if m:
             out["apprenti_derniere_classe"] = m.group(1)
 
+    if not out.get("apprenti_derniere_classe"):
+        code = code_classe_depuis_texte(sit or "")
+        if code:
+            out["apprenti_derniere_classe"] = code
+    # « Niveau de diplôme préparé / déjà obtenu » : libellé souvent sur 2 lignes → lecture directe du texte
+    niv_txt = sections.get("apprenti", "") or text
+    if niv_txt:
+        m_ob = re.search(r"\bobtenu\s*:\s*([^—\n]+)", niv_txt, re.I)
+        if m_ob and not out.get("apprenti_diplome_eleve"):
+            code = code_diplome_depuis_texte(m_ob.group(1))
+            if code:
+                out["apprenti_diplome_eleve"] = code
     inti_dip = _get(par_pairs, "intitulé précis du dernier diplôme", "intitule precis du dernier")
     if inti_dip and not _is_skip(inti_dip):
         m = re.search(r"[«\"]([^»\"]+)[»\"]", inti_dip)
@@ -870,8 +883,13 @@ def extract_fiche_recap(text: str) -> dict[str, Any]:
         out["maitre_diplome"] = _strip_warn(mdip.split("/")[0].strip())
     mniv = _get(mai_pairs, "niveau de diplôme le plus élevé obtenu", "niveau de diplome")
     if mniv and not _is_skip(mniv) and not re.search(r"communiqu", mniv, re.I):
-        m = re.search(r"\b(\d{1,2})\b", mniv)
-        out["maitre_niveau_diplome"] = m.group(1).zfill(2) if m else mniv[:5]
+        code = code_niveau_maitre(mniv)
+        if code:
+            out["maitre_niveau_diplome"] = code
+    if not out.get("maitre_niveau_diplome") and out.get("maitre_diplome"):
+        code = code_niveau_maitre(out["maitre_diplome"])
+        if code:
+            out["maitre_niveau_diplome"] = code
     mmail = _get(mai_pairs, "courriel", "email", "téléphone / email")
     if mmail and not _is_skip(mmail) and not re.search(r"communiqu", mmail, re.I):
         t, m = _split_tel_mail(mmail)
@@ -1214,6 +1232,59 @@ def extract_from_free_text(text: str, hint: str = "") -> dict[str, Any]:
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
+
+
+# ── Codes officiels notice 51649#09 à partir d'un libellé libre ──
+_DIPLOME_MOTS = [
+    (r"doctorat", "80"), (r"\bmaster\b|\bmba\b", "73"), (r"ing[ée]nieur", "75"), (r"[ée]cole de commerce", "76"),
+    (r"licence pro", "62"), (r"\blicence\b", "63"), (r"\bbut\b|bachelor universitaire", "64"),
+    (r"\bbts\b|brevet de technicien sup", "54"), (r"\bdut\b", "55"),
+    (r"bac(calaur[ée]at)?\s*pro", "41"), (r"bac(calaur[ée]at)?\s*(g[ée]n[ée]ral|s\b|es\b|l\b)", "42"),
+    (r"bac(calaur[ée]at)?\s*(techno|stmg|sti2d|st2s|sthr)", "43"), (r"\bbp\b|brevet professionnel|\bbt\b|\bbma\b", "49"),
+    (r"mention compl|certificat de sp[ée]cialisation", "35"), (r"\bcap\b", "33"), (r"\bbep\b", "34"),
+    (r"\btfp\b|titre (à|a) finalit[ée]|titre pro", "38"),
+    (r"\bdnb\b|brevet des coll[èe]ges|\bbepc\b", "25"), (r"\bcfg\b|certificat de formation g[ée]n[ée]rale", "26"),
+    (r"\baucun", "13"),
+]
+
+
+def code_diplome_depuis_texte(texte: str) -> str:
+    t = (texte or "").lower()
+    for motif, code in _DIPLOME_MOTS:
+        if re.search(motif, t):
+            return code
+    return ""
+
+
+def code_classe_depuis_texte(texte: str) -> str:
+    t = (texte or "").lower()
+    if re.search(r"interrom\w*.{0,25}\b3|interruption.{0,25}\b3", t):
+        return "41"
+    if re.search(r"interrom\w*.{0,25}\b4|interruption.{0,25}\b4", t):
+        return "42"
+    if re.search(r"fin (du|de) coll[èe]ge|coll[èe]ge termin|3e?(me|ème)? valid", t):
+        return "40"
+    if re.search(r"dipl[ôo]me obtenu|titre obtenu|obtenu en", t) and not re.search(r"aucun dipl", t):
+        return "01"
+    return ""
+
+
+NIVEAU_MAITRE_MOTS = [
+    (r"doctorat|hdr", "8"), (r"master|dea|dess|ing[ée]nieur|bac\s*\+\s*5", "7"),
+    (r"licence|\bbut\b|ma[iî]trise|bac\s*\+\s*[34]", "6"), (r"\bbts\b|\bdut\b|deug|deust|bac\s*\+\s*2", "5"),
+    (r"\bbac|\bbp\b|brevet professionnel|\bbm\b", "4"), (r"\bcap\b|\bbep\b|tfp|titre pro", "3"), (r"aucun|sans dipl", "0"),
+]
+
+
+def code_niveau_maitre(texte: str) -> str:
+    t = (texte or "").lower().strip()
+    m = re.search(r"(?:niveau|niv\.?)\s*([0-8])\b", t) or re.fullmatch(r"0?([0-8])", t)
+    if m:
+        return m.group(1)
+    for motif, code in NIVEAU_MAITRE_MOTS:
+        if re.search(motif, t):
+            return code
+    return ""
 
 OCR_LANG = "fra"
 

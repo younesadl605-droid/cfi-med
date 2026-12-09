@@ -35,10 +35,8 @@ defaults:
 
 # Source : Fiche_RNCP_NPEC_Formations_Cuisine.docx — MAJ 29/07/2026
 # NPEC = valeur confirmée dossier CFI réel. Prorata depuis 01/07/2025 : (NPEC/365)×jours.
-# MAJ 08/12/2026 : nouveaux NPEC branche HCR (IDCC 1979) pour les contrats conclus à compter
-# du 01/09/2026 : chaque branche (CPNE) fixe son NPEC → valeurs par IDCC relevées dans la
-# calculatrice AKTO le 08/12/2026 (1979 HCR, 1501 restauration rapide, 2060 cafétérias,
-# 1266 restauration collective). Autre IDCC : valeur HCR par défaut + alerte « à vérifier ».
+# MAJ 09/12/2026 : contrats conclus à compter du 01/09/2026 → NPEC selon l'IDCC de l'employeur,
+# relevé pour les 530 conventions de la calculatrice AKTO : voir config/npec_idcc.yaml.
 # npec_annuel = valeur actuelle ; npec_historique = valeur selon la date de CONCLUSION du contrat.
 # eft_hcr = titre éligible à l'aide AKTO « exercice de la fonction tutorale » (HCR, 230 €/mois × 6 mois).
 formations:
@@ -55,7 +53,7 @@ formations:
     echeance_rncp: "19/07/2028"
     npec_historique:
       - {depuis: "2025-07-01", montant: 8094}
-      - {depuis: "2026-09-01", montant: 8694, par_idcc: {"1979": 8694, "1501": 7491, "2060": 8694, "1266": 8360}}   # CPNE par branche
+      - {depuis: "2026-09-01", montant: 8694}   # HCR (1979) — toutes branches : config/npec_idcc.yaml
     eft_hcr: true
     actif: true
 
@@ -72,7 +70,7 @@ formations:
     echeance_rncp: "31/08/2029"
     npec_historique:
       - {depuis: "2025-07-01", montant: 5767}
-      - {depuis: "2026-09-01", montant: 7311, par_idcc: {"1979": 7311, "1501": 6413, "2060": 7375, "1266": 8016}}   # CPNE par branche
+      - {depuis: "2026-09-01", montant: 7311}   # HCR (1979) — toutes branches : config/npec_idcc.yaml
     eft_hcr: false
     npec_note: "AKTO affichait 5 888 € avant le 01/09/2026 (valeur CFI conservée)"
     actif: true
@@ -90,7 +88,7 @@ formations:
     echeance_rncp: "31/08/2029"
     npec_historique:
       - {depuis: "2025-07-01", montant: 6342}
-      - {depuis: "2026-09-01", montant: 6387, par_idcc: {"1979": 6387, "1501": 5621, "2060": 6387, "1266": 7984}}   # CPNE par branche
+      - {depuis: "2026-09-01", montant: 6387}   # HCR (1979) — toutes branches : config/npec_idcc.yaml
     eft_hcr: false
     actif: true
 
@@ -107,7 +105,7 @@ formations:
     echeance_rncp: "19/07/2028"
     npec_historique:
       - {depuis: "2025-07-01", montant: 8094}
-      - {depuis: "2026-09-01", montant: 5200, par_idcc: {"1979": 5200, "1501": 4000, "2060": 4000, "1266": 4000}}   # CPNE par branche
+      - {depuis: "2026-09-01", montant: 5200}   # HCR (1979) — toutes branches : config/npec_idcc.yaml
     eft_hcr: true
     npec_note: "AKTO affichait 7 396 € avant le 01/09/2026 (valeur CFI conservée)"
     actif: true
@@ -125,7 +123,7 @@ formations:
     echeance_rncp: ""
     npec_historique:
       - {depuis: "2025-07-01", montant: 8830}
-      - {depuis: "2026-09-01", montant: 10417, par_idcc: {"1979": 10417, "1501": 7726, "2060": 6077, "1266": 10851}}   # CPNE par branche
+      - {depuis: "2026-09-01", montant: 10417}   # HCR (1979) — toutes branches : config/npec_idcc.yaml
     eft_hcr: false
     npec_note: "AKTO affichait 9 294 € avant le 01/09/2026 (valeur CFI conservée)"
     actif: true

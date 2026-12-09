@@ -10,7 +10,7 @@ génération CERFA 10103*14 + convention + mandat.
 | 0. Import | Lit **n’importe quel document** : fiche récap CFI et CERFA rempli (lecture exacte, gratuite) ; tout le reste — fiche d’une autre école, Kbis, CV, pièce d’identité, scan, photo, Word, ODT — par l’**IA Claude** si la clé est configurée, sinon OCR + règles. Plusieurs fichiers à la fois, croisés entre eux. Les champs douteux sont surlignés en jaune. |
 | 1 à 5 | Formulaire (employeur, apprenti + représentant légal, maître, contrat, formation). Contrôles automatiques : SIRET (clé de Luhn), NIR ↔ sexe/date de naissance, durée du contrat, âge, début CFA à ±3 mois… Les erreurs s’affichent en pastille sur les onglets. |
 | 6. Coût & aides | Salaires bruts mois par mois, prise en charge OPCO (NPEC / 365 × jours), reste à charge, aide à l’embauche (règles du décret du 6/03/2026), aide AKTO fonction tutorale HCR, aide Agefiph → **coût net estimé**. Imprimable en PDF pour l’employeur. |
-| 7. Générer | Récapitulatif + contrôles, puis CERFA PDF, convention et mandat Word (ZIP). |
+| 7. Générer | Récapitulatif + contrôles, puis CERFA PDF, convention et mandat Word (ZIP). La convention reprend le NPEC de l'IDCC de l'employeur et l'échéancier de prise en charge OPCO **identique à la calculatrice AKTO** (40 / 30 / 20 % par an + 10 % après service fait ; 50 % / solde si moins d'un an). |
 
 Le formulaire est sauvegardé automatiquement dans l’onglet du navigateur (effacé à sa fermeture).
 
@@ -38,7 +38,10 @@ Ouvrir http://localhost:8080 — tests : `python -m pytest tests`
 Tout est dans `config/` — aucune ligne de code à toucher :
 
 - `smic.yaml` → ajouter une ligne dans `smic.historique` à chaque revalorisation du SMIC ; grille SMC HCR niveau I (`hcr.smc_niveau1`) à chaque avenant salaires.
-- `cfi.yaml` → NPEC par formation : `npec_historique` (par date de conclusion et par IDCC, valeurs de la calculatrice AKTO).
+- `npec_idcc.yaml` → NPEC des 5 formations pour les 530 conventions collectives (IDCC) de la calculatrice AKTO
+  (relevé complet du 09/12/2026, contrats conclus depuis le 01/09/2026). À refaire à chaque nouvelle grille NPEC.
+- `cfi.yaml` → formations du CFI ; `npec_historique` = NPEC des contrats conclus avant le 01/09/2026.
+- `codes.yaml` → codes du CERFA 10103*14, alignés sur la notice officielle n°51649#09.
 - `aides.yaml` → barèmes de l’aide à l’embauche (par date de conclusion), Agefiph, aide tutorale AKTO HCR.
 
 ## Sécurité des documents générés
